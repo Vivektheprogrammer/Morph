@@ -3,7 +3,10 @@ use crate::motion::{self, THUMBNAIL_SELECTION_DURATION};
 use crate::state::PageItem;
 use crate::theme::colors;
 use crate::theme::elevation;
-use eframe::egui::{Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, RichText, Rounding, Sense, Stroke,
+    Ui, Vec2,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -78,14 +81,18 @@ pub fn render_page_rail(
                         .response
                         .interact(Sense::click());
 
-                    if collapse_resp.on_hover_text("Collapse sidebar (Ctrl+B)").clicked() {
+                    if collapse_resp
+                        .on_hover_text("Collapse sidebar (Ctrl+B)")
+                        .clicked()
+                    {
                         action.toggle_sidebar = true;
                     }
                 });
             });
         });
 
-    let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
+    let (sep_rect, _) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().line_segment(
         [sep_rect.min, Pos2::new(sep_rect.max.x, sep_rect.min.y)],
         Stroke::new(1.0_f32, colors::BORDER_SUBTLE),
@@ -120,7 +127,11 @@ pub fn render_page_rail(
                 let is_hovered = card_resp.hovered();
 
                 // Smooth selection & hover transition
-                let sel_t = ui.ctx().animate_bool_with_time(card_id.with("sel"), is_selected, THUMBNAIL_SELECTION_DURATION);
+                let sel_t = ui.ctx().animate_bool_with_time(
+                    card_id.with("sel"),
+                    is_selected,
+                    THUMBNAIL_SELECTION_DURATION,
+                );
                 let sel_factor = motion::ease_standard(sel_t);
 
                 // Card surface background & border
@@ -140,24 +151,35 @@ pub fn render_page_rail(
                     Stroke::new(1.0_f32, colors::BORDER_SUBTLE)
                 };
 
-                ui.painter().rect_filled(card_rect, Rounding::same(6.0), card_bg);
-                ui.painter().rect_stroke(card_rect, Rounding::same(6.0), card_stroke);
+                ui.painter()
+                    .rect_filled(card_rect, Rounding::same(6.0), card_bg);
+                ui.painter()
+                    .rect_stroke(card_rect, Rounding::same(6.0), card_stroke);
 
                 // Thumbnail sheet inside card
                 let max_thumb_size = Vec2::new(104.0, 88.0);
                 let slot_center = Pos2::new(card_rect.center().x, card_rect.min.y + 52.0);
 
-                if !thumb_textures.contains_key(&page.id) && !preview_textures.contains_key(&page.id) {
-                    if let Some(path) = page.thumbnail_path.as_ref().or(page.highres_path.as_ref()) {
+                if !thumb_textures.contains_key(&page.id)
+                    && !preview_textures.contains_key(&page.id)
+                {
+                    if let Some(path) = page.thumbnail_path.as_ref().or(page.highres_path.as_ref())
+                    {
                         action.request_textures.push((page.id, path.to_path_buf()));
                     }
                 }
 
-                let tex_opt = thumb_textures.get(&page.id).or_else(|| preview_textures.get(&page.id));
+                let tex_opt = thumb_textures
+                    .get(&page.id)
+                    .or_else(|| preview_textures.get(&page.id));
 
                 let raw_aspect = if let Some(tex) = tex_opt {
                     let s = tex.size_vec2();
-                    if s.y > 0.0 { s.x / s.y } else { 0.707 }
+                    if s.y > 0.0 {
+                        s.x / s.y
+                    } else {
+                        0.707
+                    }
                 } else {
                     0.707
                 };
@@ -179,10 +201,12 @@ pub fn render_page_rail(
                 let sheet_rect = Rect::from_center_size(slot_center, Vec2::new(thumb_w, thumb_h));
 
                 // 1. Drop shadow behind the miniature sheet
-                ui.painter().add(elevation::shadow_card().as_shape(sheet_rect, 1.0));
+                ui.painter()
+                    .add(elevation::shadow_card().as_shape(sheet_rect, 1.0));
 
                 // 2. White sheet background
-                ui.painter().rect_filled(sheet_rect, 1.0, colors::DOCUMENT_SHEET);
+                ui.painter()
+                    .rect_filled(sheet_rect, 1.0, colors::DOCUMENT_SHEET);
                 ui.painter().rect_stroke(
                     sheet_rect,
                     1.0,
@@ -202,10 +226,14 @@ pub fn render_page_rail(
                             .fit_to_exact_size(unrotated_size)
                             .rounding(1.0)
                             .rotate(rad, Vec2::splat(0.5));
-                        let unrotated_rect = Rect::from_center_size(sheet_rect.center(), unrotated_size);
-                        ui.allocate_new_ui(eframe::egui::UiBuilder::new().max_rect(unrotated_rect), |ui| {
-                            ui.add(img);
-                        });
+                        let unrotated_rect =
+                            Rect::from_center_size(sheet_rect.center(), unrotated_size);
+                        ui.allocate_new_ui(
+                            eframe::egui::UiBuilder::new().max_rect(unrotated_rect),
+                            |ui| {
+                                ui.add(img);
+                            },
+                        );
                     } else {
                         ui.painter().image(
                             tex.id(),
@@ -231,8 +259,10 @@ pub fn render_page_rail(
                         Pos2::new(sheet_rect.max.x - 26.0, sheet_rect.min.y + 2.0),
                         Vec2::new(24.0, 13.0),
                     );
-                    ui.painter().rect_filled(badge_rect, 2.0, colors::SURFACE_ELEVATED);
-                    ui.painter().rect_stroke(badge_rect, 2.0, Stroke::new(1.0_f32, colors::ACCENT));
+                    ui.painter()
+                        .rect_filled(badge_rect, 2.0, colors::SURFACE_ELEVATED);
+                    ui.painter()
+                        .rect_stroke(badge_rect, 2.0, Stroke::new(1.0_f32, colors::ACCENT));
                     ui.painter().text(
                         badge_rect.center(),
                         Align2::CENTER_CENTER,
@@ -244,7 +274,8 @@ pub fn render_page_rail(
 
                 // 5. Page Number Badge below thumbnail
                 let page_label = format!("{}", idx + 1);
-                let label_color = motion::lerp_color(colors::TEXT_SECONDARY, colors::ACCENT, sel_factor);
+                let label_color =
+                    motion::lerp_color(colors::TEXT_SECONDARY, colors::ACCENT, sel_factor);
                 let label_pos = Pos2::new(card_rect.center().x, card_rect.max.y - 14.0);
 
                 ui.painter().text(
@@ -266,11 +297,21 @@ pub fn render_page_rail(
                 }
 
                 if let Some(dragged_from) = current_drag {
-                    if dragged_from != idx && card_rect.contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO))) {
+                    if dragged_from != idx
+                        && card_rect
+                            .contains(ui.input(|i| i.pointer.hover_pos().unwrap_or(Pos2::ZERO)))
+                    {
                         // Draw drag drop insertion indicator line
-                        let indicator_y = if dragged_from < idx { card_rect.max.y } else { card_rect.min.y };
+                        let indicator_y = if dragged_from < idx {
+                            card_rect.max.y
+                        } else {
+                            card_rect.min.y
+                        };
                         ui.painter().line_segment(
-                            [Pos2::new(card_rect.min.x, indicator_y), Pos2::new(card_rect.max.x, indicator_y)],
+                            [
+                                Pos2::new(card_rect.min.x, indicator_y),
+                                Pos2::new(card_rect.max.x, indicator_y),
+                            ],
                             Stroke::new(2.0_f32, colors::ACCENT),
                         );
                         if ui.input(|i| i.pointer.any_released()) {
@@ -321,8 +362,7 @@ pub fn render_page_rail(
                     ui.separator();
 
                     let del_btn = eframe::egui::Button::new(
-                        RichText::new("Delete Page")
-                            .color(colors::DESTRUCTIVE),
+                        RichText::new("Delete Page").color(colors::DESTRUCTIVE),
                     );
                     if ui.add(del_btn).clicked() {
                         action.delete = Some(idx);

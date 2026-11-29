@@ -1,9 +1,10 @@
 use eframe::egui;
 use morph_core::detect_format_from_path;
 use morph_core::engines::pdf::PdfEngine;
-use morph_core::format::Format;
+use morph_core::format::{Format, FormatCategory};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageItem {
@@ -29,11 +30,22 @@ pub enum InsertPosition {
     End,
 }
 
+/// Where a missing cache image can be produced from. When the cached PNG has not
+/// been written yet, the texture worker renders it directly from the PDF page
+/// instead of waiting for another process or thread to create it.
+#[derive(Clone, Debug)]
+pub struct PdfPageSource {
+    pub pdf_path: PathBuf,
+    pub page_number: u32,
+    pub dpi: u16,
+}
+
 #[derive(Clone, Debug)]
 pub struct TextureRequest {
     pub id: usize,
     pub path: PathBuf,
     pub is_preview: bool,
+    pub source: Option<PdfPageSource>,
 }
 
 /// Represents the isolated, dedicated state of an open document in a tab.
@@ -62,7 +74,9 @@ impl DocumentState {
             .unwrap_or("document.pdf")
             .to_string();
         let selected = if pages.is_empty() { None } else { Some(0) };
-        let initial_history = vec![EditorHistory { pages: pages.clone() }];
+        let initial_history = vec![EditorHistory {
+            pages: pages.clone(),
+        }];
         let max_id = pages.iter().map(|p| p.id).max().unwrap_or(0);
 
         Self {
@@ -165,9 +179,10 @@ pub enum BackgroundEvent {
         is_preview: bool,
         image: egui::ColorImage,
     },
-    SnippetLoaded {
+    TextureFailed {
         id: usize,
-        text: String,
+        is_preview: bool,
+        message: String,
     },
 }
 
@@ -179,149 +194,219 @@ pub fn hash_path(path: &Path) -> u64 {
     s.finish()
 }
 
+/// Longest pixel edge for a rendered PDF page. Bounds memory use even when a
+/// document declares an absurd page size.
+const MAX_RENDER_DIMENSION: u32 = 4096;
+
+/// Shared root for all cached previews/thumbnails.
+pub fn get_cache_root() -> PathBuf {
+    std::env::temp_dir().join("morph_thumbs")
+}
+
+/// Per-process cache directory. Keeping each process in its own directory means
+/// two Morph windows never overwrite or delete each other's rendered pages.
 pub fn get_cache_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join("morph_thumbs");
+    let root = get_cache_root();
+    let dir = root.join(format!("pid-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
-    // Auto-prune stale temporary preview and thumbnail files older than 24 hours
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+
+    // Prune directories left behind by processes that crashed or were killed.
+    static PRUNED: OnceLock<()> = OnceLock::new();
+    PRUNED.get_or_init(|| {
         let now = std::time::SystemTime::now();
         let max_age = std::time::Duration::from_secs(24 * 60 * 60);
-        for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata() {
-                if let Ok(modified) = meta.modified() {
-                    if let Ok(age) = now.duration_since(modified) {
-                        if age > max_age {
-                            let _ = std::fs::remove_file(entry.path());
-                        }
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_current = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| name == format!("pid-{}", std::process::id()))
+                    .unwrap_or(false);
+                if is_current {
+                    continue;
+                }
+
+                let stale = entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .ok()
+                    .and_then(|modified| now.duration_since(modified).ok())
+                    .map(|age| age > max_age)
+                    .unwrap_or(false);
+
+                if stale {
+                    if path.is_dir() {
+                        let _ = std::fs::remove_dir_all(&path);
+                    } else {
+                        let _ = std::fs::remove_file(&path);
                     }
                 }
             }
         }
-    }
+    });
+
     dir
 }
 
-pub fn render_pdf_thumbnails_bg(pdf_path: PathBuf, cache_dir: PathBuf, hash: u64) {
-    let script = format!(
-        r#"import fitz, os
-try:
-    doc = fitz.open(r"{pdf_path}")
-    for i in range(len(doc)):
-        p = doc[i]
-        t_path = os.path.join(r"{cache_dir}", f"thumb_{path_hash:016x}_{{i+1}}.png")
-        if not os.path.exists(t_path):
-            p.get_pixmap(dpi=72).save(t_path)
-        txt = p.get_text()[:280].strip()
-        if txt:
-            snip_path = os.path.join(r"{cache_dir}", f"snip_{path_hash:016x}_{{i+1}}.txt")
-            if not os.path.exists(snip_path):
-                with open(snip_path, "w", encoding="utf-8") as f:
-                    f.write(txt)
-except Exception:
-    pass
-"#,
-        pdf_path = pdf_path.display(),
-        cache_dir = cache_dir.display(),
-        path_hash = hash,
-    );
-
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
-
-    let mut cmd = std::process::Command::new("python");
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let _ = cmd.args(["-c", &script]).output();
+/// Deletes every file in this process's cache directory.
+pub fn cleanup_cache_dir() {
+    let dir = get_cache_dir();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
-pub fn render_single_page_preview_bg(pdf_path: &Path, cache_dir: &Path, hash: u64, page_num: u32) {
-    let p_path = cache_dir.join(format!("page_{:016x}_{}.png", hash, page_num));
-    if p_path.exists() {
-        return;
+/// Renders one PDF page to a PNG using the in-process pdfium renderer.
+///
+/// The library is embedded in the binary at build time, so this works for every
+/// user without Python, PyMuPDF, or a separately installed PDF engine.
+pub fn render_pdf_page_to_png(
+    pdf_path: &Path,
+    page_number: u32,
+    dpi: u16,
+    destination: &Path,
+) -> Result<(), String> {
+    if page_number == 0 {
+        return Err("page numbers are 1-based".to_string());
     }
 
-    let script = format!(
-        r#"import fitz, os
-try:
-    doc = fitz.open(r"{pdf_path}")
-    idx = {page_idx}
-    if idx < len(doc):
-        p_path = r"{p_path}"
-        if not os.path.exists(p_path):
-            doc[idx].get_pixmap(dpi=180).save(p_path)
-except Exception:
-    pass
-"#,
-        pdf_path = pdf_path.display(),
-        page_idx = page_num.saturating_sub(1),
-        p_path = p_path.display(),
-    );
+    let bytes = std::fs::read(pdf_path)
+        .map_err(|e| format!("failed to read '{}': {}", pdf_path.display(), e))?;
 
-    #[cfg(windows)]
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let pdfium =
+        pdfium_embed::Pdfium::instance().map_err(|e| format!("pdfium init failed: {}", e))?;
 
-    let mut cmd = std::process::Command::new("python");
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    let rendered = pdfium
+        .render_page(&bytes, page_number - 1, dpi, MAX_RENDER_DIMENSION)
+        .map_err(|e| {
+            format!(
+                "failed to render page {} of '{}': {}",
+                page_number,
+                pdf_path.display(),
+                e
+            )
+        })?;
 
-    let _ = cmd.args(["-c", &script]).output();
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create '{}': {}", parent.display(), e))?;
+    }
+
+    // Write to a sibling temp file and rename, so a reader never sees a
+    // half-written PNG.
+    let temp_path = destination.with_extension("png.tmp");
+    image::save_buffer_with_format(
+        &temp_path,
+        rendered.image.as_raw(),
+        rendered.image.width(),
+        rendered.image.height(),
+        image::ColorType::Rgba8,
+        image::ImageFormat::Png,
+    )
+    .map_err(|e| format!("failed to write '{}': {}", temp_path.display(), e))?;
+
+    std::fs::rename(&temp_path, destination).map_err(|e| {
+        let _ = std::fs::remove_file(&temp_path);
+        format!(
+            "failed to move '{}' into place: {}",
+            destination.display(),
+            e
+        )
+    })?;
+
+    Ok(())
+}
+
+/// Returns the page count, preferring the cheap lopdf parse and falling back to
+/// pdfium for documents lopdf cannot read.
+fn pdf_page_count(path: &Path) -> Option<u32> {
+    if let Ok(count) = PdfEngine::page_count(path) {
+        return Some(count as u32);
+    }
+
+    let bytes = std::fs::read(path).ok()?;
+    let pdfium = pdfium_embed::Pdfium::instance().ok()?;
+    pdfium.num_pages(&bytes).ok()
+}
+
+fn decode_texture(req: &TextureRequest) -> Result<egui::ColorImage, String> {
+    let path = req.path.clone();
+
+    if !path.exists() {
+        match &req.source {
+            Some(source) => {
+                render_pdf_page_to_png(&source.pdf_path, source.page_number, source.dpi, &path)?;
+            }
+            None => {
+                return Err(format!("cached image '{}' is missing", path.display()));
+            }
+        }
+    }
+
+    let img = image::open(&path)
+        .map_err(|e| format!("failed to decode '{}': {}", path.display(), e))?
+        .to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        &img.into_raw(),
+    ))
 }
 
 /// Spawns the dedicated asynchronous worker threads:
-/// 1. PDF thumbnail rendering queue (runs Python in background)
-/// 2. Asynchronous texture decoder (decodes PNGs into ColorImage off UI thread)
-/// 3. Asynchronous file loader channel (inspects page counts and organizes multi-document state without freezing UI)
+/// 1. Texture workers: render PDF pages and decode cached images off the UI thread
+/// 2. Asynchronous file loader channel (inspects page counts and organizes
+///    multi-document state without freezing the UI)
 pub fn spawn_workers() -> (
-    Sender<(PathBuf, PathBuf, u64)>,
     Sender<TextureRequest>,
     Sender<FileLoadRequest>,
     Receiver<BackgroundEvent>,
 ) {
     let (event_tx, event_rx) = channel::<BackgroundEvent>();
 
-    // 1. Python PDF thumbnail worker
-    let (thumb_tx, thumb_rx) = channel::<(PathBuf, PathBuf, u64)>();
-    std::thread::spawn(move || {
-        while let Ok((pdf_path, cache_dir, hash)) = thumb_rx.recv() {
-            render_pdf_thumbnails_bg(pdf_path, cache_dir, hash);
-        }
-    });
-
-    // 2. Texture decoding worker (reads & decodes images off the UI thread)
+    // Texture workers. pdfium serializes its own calls internally, but decoding
+    // PNGs runs in parallel, and a slow page never blocks the others.
     let (texture_tx, texture_rx) = channel::<TextureRequest>();
-    let tex_event_tx = event_tx.clone();
-    std::thread::spawn(move || {
-        while let Ok(req) = texture_rx.recv() {
-            // If file is still being rendered by Python worker, wait up to 1.5s
-            let mut attempts = 0;
-            while !req.path.exists() && attempts < 15 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                attempts += 1;
-            }
+    let texture_rx = Arc::new(Mutex::new(texture_rx));
+    for _ in 0..3 {
+        let rx = texture_rx.clone();
+        let tex_event_tx = event_tx.clone();
+        std::thread::spawn(move || loop {
+            let req = match rx.lock() {
+                Ok(guard) => guard.recv(),
+                Err(_) => return,
+            };
 
-            if req.path.exists() {
-                if let Ok(dyn_img) = image::open(&req.path) {
-                    let rgba = dyn_img.to_rgba8();
-                    let size = [rgba.width() as usize, rgba.height() as usize];
-                    let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba.into_raw());
+            let req = match req {
+                Ok(req) => req,
+                Err(_) => return,
+            };
 
+            match decode_texture(&req) {
+                Ok(image) => {
                     let _ = tex_event_tx.send(BackgroundEvent::TextureDecoded {
                         id: req.id,
                         is_preview: req.is_preview,
-                        image: color_img,
+                        image,
+                    });
+                }
+                Err(message) => {
+                    let _ = tex_event_tx.send(BackgroundEvent::TextureFailed {
+                        id: req.id,
+                        is_preview: req.is_preview,
+                        message,
                     });
                 }
             }
-        }
-    });
+        });
+    }
 
-    // 3. File Loader worker (loads documents and page counts off the UI thread)
+    // File Loader worker (loads documents and page counts off the UI thread)
     let (file_tx, file_rx) = channel::<FileLoadRequest>();
     let file_event_tx = event_tx.clone();
-    let file_thumb_tx = thumb_tx.clone();
 
     std::thread::spawn(move || {
         while let Ok(req) = file_rx.recv() {
@@ -346,13 +431,13 @@ pub fn spawn_workers() -> (
                         doc_id_counter += 1;
 
                         if fmt == Format::Pdf {
-                            if let Ok(count) = PdfEngine::page_count(&path) {
-                                let _ = file_thumb_tx.send((path.clone(), cache_dir.clone(), path_hash));
-
-                                let mut pages = Vec::with_capacity(count);
-                                for page_num in 1..=count as u32 {
-                                    let thumb_file = cache_dir.join(format!("thumb_{:016x}_{}.png", path_hash, page_num));
-                                    let page_file = cache_dir.join(format!("page_{:016x}_{}.png", path_hash, page_num));
+                            if let Some(count) = pdf_page_count(&path) {
+                                let mut pages = Vec::with_capacity(count as usize);
+                                for page_num in 1..=count {
+                                    let thumb_file = cache_dir
+                                        .join(format!("thumb_{:016x}_{}.png", path_hash, page_num));
+                                    let page_file = cache_dir
+                                        .join(format!("page_{:016x}_{}.png", path_hash, page_num));
 
                                     pages.push(PageItem {
                                         id: page_id_counter,
@@ -374,14 +459,15 @@ pub fn spawn_workers() -> (
                                     pages,
                                 });
                             }
-                        } else if fmt.category() == morph_core::FormatCategory::Image {
-                            let thumb_file = cache_dir.join(format!("img_thumb_{:016x}.png", path_hash));
+                        } else if fmt.category() == FormatCategory::Image {
+                            let thumb_file =
+                                cache_dir.join(format!("img_thumb_{:016x}.png", path_hash));
                             if !thumb_file.exists() {
-                                let img_src = path.clone();
-                                let img_dst = thumb_file.clone();
-                                if let Ok(img) = image::open(&img_src) {
+                                if let Ok(img) =
+                                    morph_core::engines::image::open_image_limited(&path)
+                                {
                                     let thumb = img.thumbnail(320, 440);
-                                    let _ = thumb.save(&img_dst);
+                                    let _ = thumb.save(&thumb_file);
                                 }
                             }
 
@@ -431,12 +517,12 @@ pub fn spawn_workers() -> (
                         let path_hash = hash_path(&path);
 
                         if fmt == Format::Pdf {
-                            if let Ok(count) = PdfEngine::page_count(&path) {
-                                let _ = file_thumb_tx.send((path.clone(), cache_dir.clone(), path_hash));
-
-                                for page_num in 1..=count as u32 {
-                                    let thumb_file = cache_dir.join(format!("thumb_{:016x}_{}.png", path_hash, page_num));
-                                    let page_file = cache_dir.join(format!("page_{:016x}_{}.png", path_hash, page_num));
+                            if let Some(count) = pdf_page_count(&path) {
+                                for page_num in 1..=count {
+                                    let thumb_file = cache_dir
+                                        .join(format!("thumb_{:016x}_{}.png", path_hash, page_num));
+                                    let page_file = cache_dir
+                                        .join(format!("page_{:016x}_{}.png", path_hash, page_num));
 
                                     inserted_pages.push(PageItem {
                                         id: page_id_counter,
@@ -451,14 +537,15 @@ pub fn spawn_workers() -> (
                                     page_id_counter += 1;
                                 }
                             }
-                        } else if fmt.category() == morph_core::FormatCategory::Image {
-                            let thumb_file = cache_dir.join(format!("img_thumb_{:016x}.png", path_hash));
+                        } else if fmt.category() == FormatCategory::Image {
+                            let thumb_file =
+                                cache_dir.join(format!("img_thumb_{:016x}.png", path_hash));
                             if !thumb_file.exists() {
-                                let img_src = path.clone();
-                                let img_dst = thumb_file.clone();
-                                if let Ok(img) = image::open(&img_src) {
+                                if let Ok(img) =
+                                    morph_core::engines::image::open_image_limited(&path)
+                                {
                                     let thumb = img.thumbnail(320, 440);
-                                    let _ = thumb.save(&img_dst);
+                                    let _ = thumb.save(&thumb_file);
                                 }
                             }
 
@@ -492,5 +579,28 @@ pub fn spawn_workers() -> (
         }
     });
 
-    (thumb_tx, texture_tx, file_tx, event_rx)
+    (texture_tx, file_tx, event_rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_dir_is_process_specific() {
+        let dir = get_cache_dir();
+        assert!(dir.exists());
+        assert_eq!(
+            dir.file_name().and_then(|n| n.to_str()),
+            Some(format!("pid-{}", std::process::id()).as_str())
+        );
+        assert!(dir.starts_with(get_cache_root()));
+    }
+
+    #[test]
+    fn hash_path_is_stable() {
+        let path = Path::new("C:/docs/example.pdf");
+        assert_eq!(hash_path(path), hash_path(path));
+        assert_ne!(hash_path(path), hash_path(Path::new("C:/docs/other.pdf")));
+    }
 }

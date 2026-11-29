@@ -36,8 +36,12 @@ pub fn render_bottom_bar(
                     );
 
                     // Divider
-                    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(1.0, 12.0), eframe::egui::Sense::hover());
-                    ui.painter().line_segment([sep_r.min, sep_r.max], Stroke::new(1.0_f32, colors::BORDER_SUBTLE));
+                    let (sep_r, _) =
+                        ui.allocate_exact_size(Vec2::new(1.0, 12.0), eframe::egui::Sense::hover());
+                    ui.painter().line_segment(
+                        [sep_r.min, sep_r.max],
+                        Stroke::new(1.0_f32, colors::BORDER_SUBTLE),
+                    );
                 }
 
                 // Status indicator pill badge
@@ -65,18 +69,20 @@ pub fn render_bottom_bar(
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(5.0, 0.0);
                             ui.horizontal(|ui| {
-                                let (dot_rect, _) = ui.allocate_exact_size(Vec2::new(7.0, 7.0), eframe::egui::Sense::hover());
-                                ui.painter().circle_filled(dot_rect.center(), 2.8, dot_color);
-
-                                ui.label(
-                                    RichText::new(status_message)
-                                        .size(11.0)
-                                        .color(if is_error {
-                                            colors::DESTRUCTIVE
-                                        } else {
-                                            colors::TEXT_SECONDARY
-                                        }),
+                                let (dot_rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(7.0, 7.0),
+                                    eframe::egui::Sense::hover(),
                                 );
+                                ui.painter()
+                                    .circle_filled(dot_rect.center(), 2.8, dot_color);
+
+                                ui.label(RichText::new(status_message).size(11.0).color(
+                                    if is_error {
+                                        colors::DESTRUCTIVE
+                                    } else {
+                                        colors::TEXT_SECONDARY
+                                    },
+                                ));
                             });
                         });
                 }

@@ -2,7 +2,9 @@ use crate::icons;
 use crate::motion::{self, TAB_SWITCH_DURATION};
 use crate::state::DocumentState;
 use crate::theme::colors;
-use eframe::egui::{Align2, Color32, FontId, Frame, Margin, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align2, Color32, FontId, Frame, Margin, Pos2, Rect, Rounding, Sense, Stroke, Ui, Vec2,
+};
 
 pub struct DocumentTabsAction {
     pub open_new_document: bool,
@@ -54,10 +56,17 @@ pub fn render_document_tabs(
                                 let fname = &doc.file_name;
                                 let char_count = fname.chars().count();
                                 let display_name = if char_count > 22 {
-                                    let ext = doc.file_path.extension().and_then(|e| e.to_str()).unwrap_or("");
+                                    let ext = doc
+                                        .file_path
+                                        .extension()
+                                        .and_then(|e| e.to_str())
+                                        .unwrap_or("");
                                     let prefix: String = fname.chars().take(12).collect();
                                     let suffix: String = if !ext.is_empty() {
-                                        let stem_end: String = fname.chars().skip(char_count.saturating_sub(6)).collect();
+                                        let stem_end: String = fname
+                                            .chars()
+                                            .skip(char_count.saturating_sub(6))
+                                            .collect();
                                         stem_end
                                     } else {
                                         fname.chars().skip(char_count.saturating_sub(5)).collect()
@@ -70,7 +79,13 @@ pub fn render_document_tabs(
                                 // Calculate tab width: icon (12) + gap (6) + text + gap (6) + close button (18) + margins (16)
                                 let font_id = FontId::proportional(11.5);
                                 let text_width = ui.fonts(|f| {
-                                    f.layout_no_wrap(display_name.clone(), font_id.clone(), Color32::WHITE).size().x
+                                    f.layout_no_wrap(
+                                        display_name.clone(),
+                                        font_id.clone(),
+                                        Color32::WHITE,
+                                    )
+                                    .size()
+                                    .x
                                 });
                                 let tab_width = (text_width + 58.0).clamp(110.0, 210.0);
                                 let tab_height = 27.0;
@@ -86,8 +101,10 @@ pub fn render_document_tabs(
                                     Vec2::splat(18.0),
                                 );
 
-                                let pointer_pos = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
-                                let close_hovered = pointer_pos.map_or(false, |p| close_rect.contains(p));
+                                let pointer_pos = ui
+                                    .input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos()));
+                                let close_hovered =
+                                    pointer_pos.map_or(false, |p| close_rect.contains(p));
 
                                 // Tab background animation
                                 let active_t = ui.ctx().animate_bool_with_time(
@@ -122,7 +139,11 @@ pub fn render_document_tabs(
                                 };
                                 ui.painter().rect_filled(tab_rect, tab_rounding, tab_bg);
                                 if tab_border != Color32::TRANSPARENT {
-                                    ui.painter().rect_stroke(tab_rect, tab_rounding, Stroke::new(1.0_f32, tab_border));
+                                    ui.painter().rect_stroke(
+                                        tab_rect,
+                                        tab_rounding,
+                                        Stroke::new(1.0_f32, tab_border),
+                                    );
                                 }
 
                                 // 2. Paint Document Icon
@@ -134,7 +155,12 @@ pub fn render_document_tabs(
                                     colors::TEXT_MUTED
                                 };
 
-                                icons::paint_icon_pdf(ui.painter(), Pos2::new(icon_x + 6.0, icon_center_y), 12.0, icon_color);
+                                icons::paint_icon_pdf(
+                                    ui.painter(),
+                                    Pos2::new(icon_x + 6.0, icon_center_y),
+                                    12.0,
+                                    icon_color,
+                                );
 
                                 // 3. Paint Label
                                 let text_color = if is_active {
@@ -146,7 +172,8 @@ pub fn render_document_tabs(
                                 };
 
                                 let text_start_x = icon_x + 18.0;
-                                let text_pos = Pos2::new(text_start_x + (text_width * 0.5), icon_center_y);
+                                let text_pos =
+                                    Pos2::new(text_start_x + (text_width * 0.5), icon_center_y);
                                 ui.painter().text(
                                     text_pos,
                                     Align2::CENTER_CENTER,
@@ -173,7 +200,12 @@ pub fn render_document_tabs(
                                 };
 
                                 if close_icon_color != Color32::TRANSPARENT {
-                                    icons::paint_icon_cross(ui.painter(), close_rect.center(), 8.5, close_icon_color);
+                                    icons::paint_icon_cross(
+                                        ui.painter(),
+                                        close_rect.center(),
+                                        8.5,
+                                        close_icon_color,
+                                    );
                                 }
 
                                 // 5. Paint Bottom Accent Indicator for active tab
@@ -183,9 +215,14 @@ pub fn render_document_tabs(
                                     let line_max = Pos2::new(tab_rect.max.x, line_y);
                                     let accent_stroke = Stroke::new(
                                         2.0_f32 * active_factor,
-                                        motion::lerp_color(Color32::TRANSPARENT, colors::ACCENT, active_factor),
+                                        motion::lerp_color(
+                                            Color32::TRANSPARENT,
+                                            colors::ACCENT,
+                                            active_factor,
+                                        ),
                                     );
-                                    ui.painter().line_segment([line_min, line_max], accent_stroke);
+                                    ui.painter()
+                                        .line_segment([line_min, line_max], accent_stroke);
                                 }
 
                                 // 6. Handle click events cleanly and independently
@@ -211,7 +248,8 @@ pub fn render_document_tabs(
                             // Clean "+" Open Document button
                             ui.add_space(2.0);
                             let plus_size = Vec2::new(26.0, 26.0);
-                            let (plus_rect, plus_resp) = ui.allocate_exact_size(plus_size, Sense::click());
+                            let (plus_rect, plus_resp) =
+                                ui.allocate_exact_size(plus_size, Sense::click());
                             let plus_hovered = plus_resp.hovered();
 
                             let plus_bg = if plus_hovered {
@@ -225,16 +263,43 @@ pub fn render_document_tabs(
                                 colors::BORDER_SUBTLE
                             };
 
-                            ui.painter().rect_filled(plus_rect, Rounding::same(4.0), plus_bg);
-                            ui.painter().rect_stroke(plus_rect, Rounding::same(4.0), Stroke::new(1.0_f32, plus_border));
+                            ui.painter()
+                                .rect_filled(plus_rect, Rounding::same(4.0), plus_bg);
+                            ui.painter().rect_stroke(
+                                plus_rect,
+                                Rounding::same(4.0),
+                                Stroke::new(1.0_f32, plus_border),
+                            );
 
                             let plus_center = plus_rect.center();
-                            let plus_stroke = Stroke::new(1.3_f32, if plus_hovered { colors::TEXT_PRIMARY } else { colors::TEXT_SECONDARY });
+                            let plus_stroke = Stroke::new(
+                                1.3_f32,
+                                if plus_hovered {
+                                    colors::TEXT_PRIMARY
+                                } else {
+                                    colors::TEXT_SECONDARY
+                                },
+                            );
                             let plus_arm = 4.5_f32;
-                            ui.painter().line_segment([Pos2::new(plus_center.x - plus_arm, plus_center.y), Pos2::new(plus_center.x + plus_arm, plus_center.y)], plus_stroke);
-                            ui.painter().line_segment([Pos2::new(plus_center.x, plus_center.y - plus_arm), Pos2::new(plus_center.x, plus_center.y + plus_arm)], plus_stroke);
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(plus_center.x - plus_arm, plus_center.y),
+                                    Pos2::new(plus_center.x + plus_arm, plus_center.y),
+                                ],
+                                plus_stroke,
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(plus_center.x, plus_center.y - plus_arm),
+                                    Pos2::new(plus_center.x, plus_center.y + plus_arm),
+                                ],
+                                plus_stroke,
+                            );
 
-                            if plus_resp.on_hover_text("Open Document in new tab (Ctrl+O)").clicked() {
+                            if plus_resp
+                                .on_hover_text("Open Document in new tab (Ctrl+O)")
+                                .clicked()
+                            {
                                 action.open_new_document = true;
                             }
                         });

@@ -7,6 +7,41 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Maximum dimension accepted for a single decoded image. Guards against
+/// decompression bombs and accidental multi-gigabyte decodes.
+const MAX_IMAGE_DIMENSION: u32 = 20_000;
+const MAX_IMAGE_ALLOC_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Opens and decodes an image with strict dimension and allocation limits.
+pub fn open_image_limited(path: &Path) -> Result<DynamicImage> {
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|e| {
+            MorphError::ImageError(format!("Failed to open image '{}': {}", path.display(), e))
+        })?
+        .with_guessed_format()
+        .map_err(|e| {
+            MorphError::ImageError(format!(
+                "Failed to detect image format for '{}': {}",
+                path.display(),
+                e
+            ))
+        })?;
+
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    reader.limits(limits);
+
+    reader.decode().map_err(|e| {
+        MorphError::ImageError(format!(
+            "Failed to decode image '{}': {}",
+            path.display(),
+            e
+        ))
+    })
+}
+
 pub struct ImageEngine;
 
 impl ImageEngine {
@@ -23,13 +58,7 @@ impl ImageEngine {
             output_options,
         )?;
 
-        let img = image::open(input_path).map_err(|e| {
-            MorphError::ImageError(format!(
-                "Failed to decode image '{}': {}",
-                input_path.display(),
-                e
-            ))
-        })?;
+        let img = open_image_limited(input_path)?;
 
         let staging = OutputManager::create_staging_file(
             destination.parent().unwrap_or_else(|| Path::new(".")),
@@ -67,9 +96,7 @@ impl ImageEngine {
                 rgb.put_pixel(x, y, image::Rgb([r, g, b]));
             }
             DynamicImage::ImageRgb8(rgb)
-        } else if target_format == &Format::Ico
-            && (img.width() > 256 || img.height() > 256)
-        {
+        } else if target_format == &Format::Ico && (img.width() > 256 || img.height() > 256) {
             img.resize(256, 256, image::imageops::FilterType::Lanczos3)
         } else {
             img
@@ -178,13 +205,7 @@ impl ImageEngine {
                     jpeg_bytes: Some(file_bytes),
                 });
             } else {
-                let img = image::open(path).map_err(|e| {
-                    MorphError::ImageError(format!(
-                        "Failed to open image '{}': {}",
-                        path.display(),
-                        e
-                    ))
-                })?;
+                let img = open_image_limited(path)?;
 
                 let width = img.width();
                 let height = img.height();

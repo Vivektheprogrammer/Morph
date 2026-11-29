@@ -110,7 +110,11 @@ impl OutputManager {
         } else {
             let stems: Vec<String> = sources
                 .iter()
-                .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()))
+                .filter_map(|p| {
+                    p.file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_string())
+                })
                 .collect();
 
             let common_prefix = if stems.len() > 1 {
@@ -127,7 +131,9 @@ impl OutputManager {
                 }
             } else {
                 let first_stem = stems.first().map(|s| s.as_str()).unwrap_or("merged");
-                if first_stem.to_lowercase().ends_with("_merged") || first_stem.to_lowercase() == "merged" {
+                if first_stem.to_lowercase().ends_with("_merged")
+                    || first_stem.to_lowercase() == "merged"
+                {
                     first_stem.to_string()
                 } else {
                     format!("{}_merged", first_stem)
@@ -179,9 +185,18 @@ impl OutputManager {
         Self::create_staging_file_with_ext(destination_dir, "tmp")
     }
 
-    /// Validates the staging file and atomically moves it to the final destination.
-    pub fn finalize_atomic(staging: NamedTempFile, destination: &Path) -> Result<PathBuf> {
-        let metadata = staging.as_file().metadata()?;
+    /// Atomically moves `source` onto `destination`, replacing an existing file
+    /// without deleting it first. If the move fails, the original destination is
+    /// left untouched.
+    pub fn atomic_replace_path(source: &Path, destination: &Path) -> Result<()> {
+        if !source.exists() {
+            return Err(MorphError::IoError(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("Staging file '{}' does not exist", source.display()),
+            )));
+        }
+
+        let metadata = fs::metadata(source)?;
         if metadata.len() == 0 {
             return Err(MorphError::ValidationFailed(format!(
                 "Output file for '{}' is empty (0 bytes)",
@@ -189,19 +204,71 @@ impl OutputManager {
             )));
         }
 
-        // On Windows, if destination already exists, persist() might fail if not removed first when overwrite is true.
-        if destination.exists() {
-            fs::remove_file(destination)?;
+        // Flush the staged bytes to disk before swapping it in.
+        if let Ok(file) = fs::File::open(source) {
+            let _ = file.sync_all();
         }
 
-        staging.persist(destination).map_err(|e| {
-            MorphError::IoError(std::io::Error::other(format!(
-                "Failed to persist output file to '{}': {}",
-                destination.display(),
-                e
-            )))
-        })?;
+        if let Some(parent) = destination.parent() {
+            if !parent.as_os_str().is_empty() && !parent.exists() {
+                fs::create_dir_all(parent)?;
+            }
+        }
 
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStrExt;
+
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn MoveFileExW(
+                    lp_existing_file_name: *const u16,
+                    lp_new_file_name: *const u16,
+                    dw_flags: u32,
+                ) -> i32;
+            }
+
+            const MOVEFILE_REPLACE_EXISTING: u32 = 0x0000_0001;
+            const MOVEFILE_WRITE_THROUGH: u32 = 0x0000_0008;
+
+            let source_wide: Vec<u16> = source
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let destination_wide: Vec<u16> = destination
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+
+            let moved = unsafe {
+                MoveFileExW(
+                    source_wide.as_ptr(),
+                    destination_wide.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+
+            if moved == 0 {
+                return Err(MorphError::IoError(std::io::Error::last_os_error()));
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            // POSIX rename() atomically replaces the destination.
+            fs::rename(source, destination)?;
+        }
+
+        Ok(())
+    }
+
+    /// Validates the staging file and atomically moves it to the final destination.
+    pub fn finalize_atomic(staging: NamedTempFile, destination: &Path) -> Result<PathBuf> {
+        Self::atomic_replace_path(staging.path(), destination)?;
+        // `staging` is dropped here; its temp path no longer exists after the move,
+        // so the cleanup is a harmless no-op.
         Ok(destination.to_path_buf())
     }
 }
@@ -213,7 +280,10 @@ fn find_common_stem_prefix(stems: &[String]) -> Option<String> {
     let first = &stems[0];
     let mut prefix_len = 0;
     for (i, c) in first.char_indices() {
-        if stems.iter().all(|s| s.starts_with(&first[..i + c.len_utf8()])) {
+        if stems
+            .iter()
+            .all(|s| s.starts_with(&first[..i + c.len_utf8()]))
+        {
             prefix_len = i + c.len_utf8();
         } else {
             break;
@@ -279,6 +349,34 @@ mod tests {
     }
 
     #[test]
+    fn test_atomic_replace_overwrites_existing() {
+        let temp = tempdir().unwrap();
+        let dest = temp.path().join("output.pdf");
+        fs::write(&dest, b"old contents").unwrap();
+
+        let staging = temp.path().join(".morph-tmp-overwrite.pdf");
+        fs::write(&staging, b"new contents").unwrap();
+
+        OutputManager::atomic_replace_path(&staging, &dest).unwrap();
+
+        assert_eq!(fs::read(&dest).unwrap(), b"new contents");
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn test_atomic_replace_failure_preserves_destination() {
+        let temp = tempdir().unwrap();
+        let dest = temp.path().join("important.pdf");
+        fs::write(&dest, b"original").unwrap();
+
+        let missing = temp.path().join("does-not-exist.tmp");
+        let result = OutputManager::atomic_replace_path(&missing, &dest);
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+    }
+
+    #[test]
     fn test_empty_output_validation_fails() {
         let temp = tempdir().unwrap();
         let dest = temp.path().join("empty.pdf");
@@ -302,18 +400,23 @@ mod tests {
         let options = OutputOptions::default();
 
         // Should resolve to adhar_merged.pdf
-        let dest = OutputManager::resolve_merge_destination(&[f1.clone(), f2.clone()], "pdf", &options).unwrap();
+        let dest =
+            OutputManager::resolve_merge_destination(&[f1.clone(), f2.clone()], "pdf", &options)
+                .unwrap();
         assert_eq!(dest, temp.path().join("adhar_merged.pdf"));
 
         // If adhar_merged.pdf exists, should resolve to adhar_merged (1).pdf
         fs::write(&dest, b"existing").unwrap();
-        let dest2 = OutputManager::resolve_merge_destination(&[f1.clone(), f2.clone()], "pdf", &options).unwrap();
+        let dest2 =
+            OutputManager::resolve_merge_destination(&[f1.clone(), f2.clone()], "pdf", &options)
+                .unwrap();
         assert_eq!(dest2, temp.path().join("adhar_merged (1).pdf"));
 
         // Files without common prefix: should use first file stem + _merged
         let a = temp.path().join("report.docx");
         let b = temp.path().join("notes.txt");
-        let dest_no_prefix = OutputManager::resolve_merge_destination(&[a, b], "pdf", &options).unwrap();
+        let dest_no_prefix =
+            OutputManager::resolve_merge_destination(&[a, b], "pdf", &options).unwrap();
         assert_eq!(dest_no_prefix, temp.path().join("report_merged.pdf"));
     }
 }

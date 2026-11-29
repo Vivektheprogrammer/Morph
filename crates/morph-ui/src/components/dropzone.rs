@@ -34,8 +34,16 @@ pub fn render_dropzone_overlay(ctx: &egui::Context, is_hovering: bool) {
             let card_h = 130.0;
             let card_rect = Rect::from_center_size(inner_rect.center(), Vec2::new(card_w, card_h));
 
-            painter.rect_filled(card_rect, Rounding::same(10.0), Color32::from_rgb(18, 24, 36));
-            painter.rect_stroke(card_rect, Rounding::same(10.0), Stroke::new(1.5_f32, colors::ACCENT_LIGHT));
+            painter.rect_filled(
+                card_rect,
+                Rounding::same(10.0),
+                Color32::from_rgb(18, 24, 36),
+            );
+            painter.rect_stroke(
+                card_rect,
+                Rounding::same(10.0),
+                Stroke::new(1.5_f32, colors::ACCENT_LIGHT),
+            );
 
             let mut card_ui = ui.new_child(
                 egui::UiBuilder::new()

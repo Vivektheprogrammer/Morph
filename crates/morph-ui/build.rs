@@ -7,6 +7,7 @@ fn main() {
         let icon_path = std::path::Path::new(&manifest_dir).join("../../assets/logo.ico");
         let mut res = winres::WindowsResource::new();
         res.set_icon(icon_path.to_str().unwrap());
-        res.compile().expect("Failed to compile Windows resource with logo icon");
+        res.compile()
+            .expect("Failed to compile Windows resource with logo icon");
     }
 }

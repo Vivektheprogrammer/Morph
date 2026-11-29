@@ -2,7 +2,10 @@ use crate::components::button::MorphButton;
 use crate::icons;
 use crate::state::InsertPosition;
 use crate::theme::colors;
-use eframe::egui::{self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rounding, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Frame, Layout, Margin, Pos2, Rounding, Sense, Stroke, Ui,
+    Vec2,
+};
 
 pub struct ToolbarAction {
     pub rotate_left: bool,
@@ -264,8 +267,13 @@ fn render_insert_menu(ui: &mut Ui, current_pos: InsertPosition) -> Option<Insert
     };
 
     // Draw elevated pill background
-    ui.painter().rect_filled(rect, Rounding::same(6.0), bg_color);
-    ui.painter().rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, border_color));
+    ui.painter()
+        .rect_filled(rect, Rounding::same(6.0), bg_color);
+    ui.painter().rect_stroke(
+        rect,
+        Rounding::same(6.0),
+        Stroke::new(1.0_f32, border_color),
+    );
 
     // Draw placement indicator dot/icon on left
     let icon_center = Pos2::new(rect.min.x + 14.0, rect.center().y);
@@ -292,61 +300,80 @@ fn render_insert_menu(ui: &mut Ui, current_pos: InsertPosition) -> Option<Insert
     if is_open {
         // Chevron pointing up
         ui.painter().line_segment(
-            [Pos2::new(chevron_center.x - 4.0, chevron_center.y + 2.0), Pos2::new(chevron_center.x, chevron_center.y - 2.0)],
+            [
+                Pos2::new(chevron_center.x - 4.0, chevron_center.y + 2.0),
+                Pos2::new(chevron_center.x, chevron_center.y - 2.0),
+            ],
             chev_stroke,
         );
         ui.painter().line_segment(
-            [Pos2::new(chevron_center.x, chevron_center.y - 2.0), Pos2::new(chevron_center.x + 4.0, chevron_center.y + 2.0)],
+            [
+                Pos2::new(chevron_center.x, chevron_center.y - 2.0),
+                Pos2::new(chevron_center.x + 4.0, chevron_center.y + 2.0),
+            ],
             chev_stroke,
         );
     } else {
         // Chevron pointing down
         ui.painter().line_segment(
-            [Pos2::new(chevron_center.x - 4.0, chevron_center.y - 2.0), Pos2::new(chevron_center.x, chevron_center.y + 2.0)],
+            [
+                Pos2::new(chevron_center.x - 4.0, chevron_center.y - 2.0),
+                Pos2::new(chevron_center.x, chevron_center.y + 2.0),
+            ],
             chev_stroke,
         );
         ui.painter().line_segment(
-            [Pos2::new(chevron_center.x, chevron_center.y + 2.0), Pos2::new(chevron_center.x + 4.0, chevron_center.y - 2.0)],
+            [
+                Pos2::new(chevron_center.x, chevron_center.y + 2.0),
+                Pos2::new(chevron_center.x + 4.0, chevron_center.y - 2.0),
+            ],
             chev_stroke,
         );
     }
 
-    egui::popup_below_widget(ui, popup_id, &resp, egui::PopupCloseBehavior::CloseOnClick, |ui| {
-        ui.set_min_width(220.0);
-        ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+    egui::popup_below_widget(
+        ui,
+        popup_id,
+        &resp,
+        egui::PopupCloseBehavior::CloseOnClick,
+        |ui| {
+            ui.set_min_width(220.0);
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
 
-        let options = [
-            (
-                InsertPosition::End,
-                "At End (Append)",
-                "Append new pages to document end",
-            ),
-            (
-                InsertPosition::AfterSelected,
-                "After Selected Page",
-                "Insert directly after the current page",
-            ),
-            (
-                InsertPosition::Start,
-                "At Start (Prepend)",
-                "Insert pages at the beginning",
-            ),
-        ];
+            let options = [
+                (
+                    InsertPosition::End,
+                    "At End (Append)",
+                    "Append new pages to document end",
+                ),
+                (
+                    InsertPosition::AfterSelected,
+                    "After Selected Page",
+                    "Insert directly after the current page",
+                ),
+                (
+                    InsertPosition::Start,
+                    "At Start (Prepend)",
+                    "Insert pages at the beginning",
+                ),
+            ];
 
-        for (pos, label, subtitle) in options {
-            let is_cur = pos == current_pos;
-            if render_dropdown_item(ui, label, subtitle, is_cur) {
-                selected_pos = Some(pos);
-                ui.memory_mut(|m| m.close_popup());
+            for (pos, label, subtitle) in options {
+                let is_cur = pos == current_pos;
+                if render_dropdown_item(ui, label, subtitle, is_cur) {
+                    selected_pos = Some(pos);
+                    ui.memory_mut(|m| m.close_popup());
+                }
             }
-        }
-    });
+        },
+    );
 
     selected_pos
 }
 
 fn render_dropdown_item(ui: &mut Ui, label: &str, subtitle: &str, is_selected: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
     let is_hovered = resp.hovered();
 
     let bg = if is_hovered {
@@ -373,7 +400,11 @@ fn render_dropdown_item(ui: &mut Ui, label: &str, subtitle: &str, is_selected: b
         Align2::LEFT_TOP,
         label,
         FontId::proportional(11.5),
-        if is_selected { colors::TEXT_PRIMARY } else { colors::TEXT_SECONDARY },
+        if is_selected {
+            colors::TEXT_PRIMARY
+        } else {
+            colors::TEXT_SECONDARY
+        },
     );
 
     ui.painter().text(

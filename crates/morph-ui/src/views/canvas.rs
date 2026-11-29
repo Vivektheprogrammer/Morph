@@ -28,7 +28,9 @@ pub fn render_canvas(
         }
     }
 
-    let tex_opt = preview_textures.get(&page.id).or_else(|| thumb_textures.get(&page.id));
+    let tex_opt = preview_textures
+        .get(&page.id)
+        .or_else(|| thumb_textures.get(&page.id));
 
     let base_aspect = if let Some(tex) = tex_opt {
         let tex_size = tex.size_vec2();
@@ -65,7 +67,8 @@ pub fn render_canvas(
     let target_width = target_height * aspect;
 
     // Dark canvas background
-    ui.painter().rect_filled(ui.max_rect(), 0.0, colors::CANVAS_WORKSPACE);
+    ui.painter()
+        .rect_filled(ui.max_rect(), 0.0, colors::CANVAS_WORKSPACE);
 
     let canvas_bounds = ui.max_rect();
     let is_zoomed_h = target_width > (canvas_bounds.width() - 20.0);
@@ -77,8 +80,16 @@ pub fn render_canvas(
         .hscroll(is_zoomed_h)
         .auto_shrink([false; 2])
         .show(ui, |ui| {
-            let total_content_width = if is_zoomed_h { target_width + 48.0 } else { ui.available_width() };
-            let total_content_height = if is_zoomed_v { target_height + 48.0 } else { ui.available_height() };
+            let total_content_width = if is_zoomed_h {
+                target_width + 48.0
+            } else {
+                ui.available_width()
+            };
+            let total_content_height = if is_zoomed_v {
+                target_height + 48.0
+            } else {
+                ui.available_height()
+            };
 
             ui.allocate_ui_with_layout(
                 Vec2::new(total_content_width, total_content_height),
@@ -98,7 +109,8 @@ pub fn render_canvas(
                     ui.painter().add(shadow.as_shape(sheet_rect, 2.0));
 
                     // 2. White document sheet background
-                    ui.painter().rect_filled(sheet_rect, 2.0, colors::DOCUMENT_SHEET);
+                    ui.painter()
+                        .rect_filled(sheet_rect, 2.0, colors::DOCUMENT_SHEET);
                     ui.painter().rect_stroke(
                         sheet_rect,
                         2.0,
@@ -120,10 +132,14 @@ pub fn render_canvas(
                                 .fit_to_exact_size(unrotated_size)
                                 .rounding(1.0)
                                 .rotate(rad, Vec2::splat(0.5));
-                            let unrotated_rect = Rect::from_center_size(sheet_rect.center(), unrotated_size);
-                            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(unrotated_rect), |ui| {
-                                ui.add(img);
-                            });
+                            let unrotated_rect =
+                                Rect::from_center_size(sheet_rect.center(), unrotated_size);
+                            ui.allocate_new_ui(
+                                egui::UiBuilder::new().max_rect(unrotated_rect),
+                                |ui| {
+                                    ui.add(img);
+                                },
+                            );
                         } else {
                             // Direct crisp texture paint
                             ui.painter().image(
@@ -148,8 +164,14 @@ pub fn render_canvas(
                                     );
                                 });
                                 ui.add_space(8.0);
-                                let (sep_r, _) = ui.allocate_exact_size(Vec2::new(target_width - 32.0, 1.0), Sense::hover());
-                                ui.painter().line_segment([sep_r.min, sep_r.max], Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)));
+                                let (sep_r, _) = ui.allocate_exact_size(
+                                    Vec2::new(target_width - 32.0, 1.0),
+                                    Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [sep_r.min, sep_r.max],
+                                    Stroke::new(1.0_f32, Color32::from_rgb(226, 232, 240)),
+                                );
                                 ui.add_space(12.0);
                                 ui.horizontal(|ui| {
                                     ui.add_space(16.0);
@@ -169,9 +191,12 @@ pub fn render_canvas(
                                     ui.spinner();
                                     ui.add_space(8.0);
                                     ui.label(
-                                        RichText::new(format!("Rendering Page {}...", page.original_page_num))
-                                            .size(12.0)
-                                            .color(Color32::from_rgb(100, 116, 139)),
+                                        RichText::new(format!(
+                                            "Rendering Page {}...",
+                                            page.original_page_num
+                                        ))
+                                        .size(12.0)
+                                        .color(Color32::from_rgb(100, 116, 139)),
                                     );
                                 });
                             });

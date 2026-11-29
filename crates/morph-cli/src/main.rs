@@ -11,30 +11,56 @@ use std::env;
 use std::path::{Path, PathBuf};
 use windows::{coordinate_batch, ContextMenuManager, Notifier};
 
+/// Exit codes used by the CLI so scripts and agents can branch on failures.
+const EXIT_USAGE: i32 = 2;
+const EXIT_CONVERSION: i32 = 4;
+
+/// Writes a line to the inherited stdout/stderr handle. When Morph is launched
+/// by Explorer there is no console, so fall back to `CONOUT$` only if the
+/// standard handle is unavailable.
+fn write_line(message: &str, is_error: bool) {
+    use std::io::Write;
+
+    let result = if is_error {
+        let mut handle = std::io::stderr();
+        writeln!(handle, "{}", message).and_then(|_| handle.flush())
+    } else {
+        let mut handle = std::io::stdout();
+        writeln!(handle, "{}", message).and_then(|_| handle.flush())
+    };
+
+    #[cfg(windows)]
+    if result.is_err() {
+        // No usable standard handle (for example, launched from Explorer).
+        // Attach to the parent console when one exists, then write directly.
+        use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        unsafe {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+        if let Ok(mut conout) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let _ = writeln!(conout, "{}", message);
+        }
+    }
+
+    #[cfg(not(windows))]
+    let _ = result;
+}
+
 macro_rules! log_info {
     ($($arg:tt)*) => {{
-        let msg = format!($($arg)*);
-        #[cfg(windows)]
-        {
-            use std::io::Write;
-            if let Ok(mut conout) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
-                let _ = writeln!(conout, "{}", msg);
-            }
-        }
+        write_line(&format!($($arg)*), false);
     }};
 }
 
 macro_rules! log_err {
     ($($arg:tt)*) => {{
-        let msg = format!($($arg)*);
-        #[cfg(windows)]
-        {
-            use std::io::Write;
-            if let Ok(mut conout) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
-                let _ = writeln!(conout, "{}", msg);
-            }
-        }
+        write_line(&format!($($arg)*), true);
     }};
+}
+
+fn usage_error(message: &str) -> ! {
+    log_err!("{}", message);
+    std::process::exit(EXIT_USAGE);
 }
 
 fn print_help() {
@@ -98,7 +124,7 @@ fn main() {
         "help" | "--help" | "-h" => print_help(),
         other => {
             log_err!("Unknown command: '{}'. Run 'morph help' for usage.", other);
-            std::process::exit(1);
+            std::process::exit(EXIT_USAGE);
         }
     }
 }
@@ -123,8 +149,7 @@ fn parse_output_arg(output_path: &Path) -> (Option<PathBuf>, Option<String>) {
 
 fn handle_convert(args: &[String]) {
     if args.is_empty() {
-        log_err!("Error: Missing input file path.");
-        std::process::exit(1);
+        usage_error("Error: Missing input file path.");
     }
 
     let mut raw_inputs = Vec::new();
@@ -138,49 +163,56 @@ fn handle_convert(args: &[String]) {
     while i < args.len() {
         match args[i].as_str() {
             "--to" => {
-                if i + 1 < args.len() {
-                    target_ext = args[i + 1].clone();
-                    i += 1;
+                if i + 1 >= args.len() {
+                    usage_error("Error: --to requires a target format (e.g. --to pdf).");
                 }
+                target_ext = args[i + 1].clone();
+                i += 1;
             }
             "--quality" => {
-                if i + 1 < args.len() {
-                    quality = args[i + 1].parse::<u8>().ok();
-                    i += 1;
+                if i + 1 >= args.len() {
+                    usage_error("Error: --quality requires a value between 1 and 100.");
                 }
+                quality = match args[i + 1].parse::<u8>() {
+                    Ok(value) if (1..=100).contains(&value) => Some(value),
+                    _ => usage_error("Error: --quality must be an integer between 1 and 100."),
+                };
+                i += 1;
             }
             "--output" => {
-                if i + 1 < args.len() {
-                    custom_output = Some(PathBuf::from(&args[i + 1]));
-                    i += 1;
+                if i + 1 >= args.len() {
+                    usage_error("Error: --output requires a path.");
                 }
+                custom_output = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
             }
             "--overwrite" => overwrite = true,
             "--no-notify" => notify = false,
+            other if other.starts_with("--") => {
+                usage_error(&format!("Error: Unknown option '{}'.", other));
+            }
             other => {
-                if !other.starts_with("--") {
-                    raw_inputs.push(PathBuf::from(other));
-                }
+                raw_inputs.push(PathBuf::from(other));
             }
         }
         i += 1;
     }
 
     if raw_inputs.is_empty() {
-        log_err!("Error: Missing input file path.");
-        std::process::exit(1);
+        usage_error("Error: Missing input file path.");
     }
 
     if target_ext.is_empty() {
-        log_err!("Error: Target format must be specified with --to <format>.");
-        std::process::exit(1);
+        usage_error("Error: Target format must be specified with --to <format>.");
     }
 
     let target_format = match Format::from_extension(&target_ext) {
         Some(f) => f,
         None => {
-            log_err!("Error: Unsupported target format '{}'.", target_ext);
-            std::process::exit(1);
+            usage_error(&format!(
+                "Error: Unsupported target format '{}'.",
+                target_ext
+            ));
         }
     };
 
@@ -237,7 +269,7 @@ fn handle_convert(args: &[String]) {
                 if notify {
                     Notifier::send_notification("Morph - Conversion Failed", &format!("{}", e));
                 }
-                std::process::exit(1);
+                std::process::exit(EXIT_CONVERSION);
             }
         }
         return;
@@ -257,7 +289,7 @@ fn handle_convert(args: &[String]) {
                     Notifier::send_notification("Morph Conversion Failed", &format!("{}", e));
                 }
                 if input_paths.len() == 1 {
-                    std::process::exit(1);
+                    std::process::exit(EXIT_CONVERSION);
                 }
                 continue;
             }
@@ -304,7 +336,7 @@ fn handle_convert(args: &[String]) {
                     Notifier::send_notification("Morph - Conversion Failed", &format!("{}", e));
                 }
                 if input_paths.len() == 1 {
-                    std::process::exit(1);
+                    std::process::exit(EXIT_CONVERSION);
                 }
             }
         }
@@ -313,8 +345,7 @@ fn handle_convert(args: &[String]) {
 
 fn handle_merge(args: &[String]) {
     if args.is_empty() {
-        log_err!("Error: No input files provided for merge.");
-        std::process::exit(1);
+        usage_error("Error: No input files provided for merge.");
     }
 
     let mut raw_inputs = Vec::new();
@@ -326,25 +357,26 @@ fn handle_merge(args: &[String]) {
     while i < args.len() {
         match args[i].as_str() {
             "--output" => {
-                if i + 1 < args.len() {
-                    custom_output = Some(PathBuf::from(&args[i + 1]));
-                    i += 1;
+                if i + 1 >= args.len() {
+                    usage_error("Error: --output requires a path.");
                 }
+                custom_output = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
             }
             "--overwrite" => overwrite = true,
             "--no-notify" => notify = false,
+            other if other.starts_with("--") => {
+                usage_error(&format!("Error: Unknown option '{}'.", other));
+            }
             other => {
-                if !other.starts_with("--") {
-                    raw_inputs.push(PathBuf::from(other));
-                }
+                raw_inputs.push(PathBuf::from(other));
             }
         }
         i += 1;
     }
 
     if raw_inputs.is_empty() {
-        log_err!("Error: No valid input files specified.");
-        std::process::exit(1);
+        usage_error("Error: No valid input files specified.");
     }
 
     let input_paths = if raw_inputs.len() == 1 {
@@ -396,22 +428,40 @@ fn handle_merge(args: &[String]) {
             if notify {
                 Notifier::send_notification("Morph - Merge Failed", &format!("{}", e));
             }
-            std::process::exit(1);
+            std::process::exit(EXIT_CONVERSION);
         }
     }
 }
 
+fn parse_page_list(raw: &str) -> Vec<u32> {
+    let mut pages = Vec::new();
+    for token in raw.split(',') {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match trimmed.parse::<u32>() {
+            Ok(page) if page > 0 => pages.push(page),
+            _ => usage_error(&format!("Error: Invalid page number '{}'.", trimmed)),
+        }
+    }
+
+    if pages.is_empty() {
+        usage_error("Error: --pages requires at least one page number.");
+    }
+
+    pages
+}
+
 fn handle_pdf(args: &[String]) {
     if args.is_empty() {
-        log_err!("Error: Missing PDF subcommand. Use 'morph pdf rotate' or 'morph pdf delete'.");
-        std::process::exit(1);
+        usage_error("Error: Missing PDF subcommand. Use 'morph pdf rotate' or 'morph pdf delete'.");
     }
 
     match args[0].as_str() {
         "rotate" => {
             if args.len() < 2 {
-                log_err!("Error: Missing PDF file path for rotation.");
-                std::process::exit(1);
+                usage_error("Error: Missing PDF file path for rotation.");
             }
             let file_path = PathBuf::from(&args[1]);
             let mut degrees = 90;
@@ -422,22 +472,23 @@ fn handle_pdf(args: &[String]) {
             while i < args.len() {
                 match args[i].as_str() {
                     "--degrees" => {
-                        if i + 1 < args.len() {
-                            degrees = args[i + 1].parse::<i32>().unwrap_or(90);
-                            i += 1;
+                        if i + 1 >= args.len() {
+                            usage_error("Error: --degrees requires a value.");
                         }
+                        degrees = args[i + 1].parse::<i32>().unwrap_or_else(|_| {
+                            usage_error("Error: --degrees must be an integer.")
+                        });
+                        i += 1;
                     }
                     "--pages" => {
-                        if i + 1 < args.len() {
-                            pages = args[i + 1]
-                                .split(',')
-                                .filter_map(|s| s.trim().parse::<u32>().ok())
-                                .collect();
-                            i += 1;
+                        if i + 1 >= args.len() {
+                            usage_error("Error: --pages requires a comma-separated list.");
                         }
+                        pages = parse_page_list(&args[i + 1]);
+                        i += 1;
                     }
                     "--overwrite" => overwrite = true,
-                    _ => {}
+                    other => usage_error(&format!("Error: Unknown option '{}'.", other)),
                 }
                 i += 1;
             }
@@ -457,14 +508,13 @@ fn handle_pdf(args: &[String]) {
                 }
                 Err(e) => {
                     log_err!("Rotation error: {}", e);
-                    std::process::exit(1);
+                    std::process::exit(EXIT_CONVERSION);
                 }
             }
         }
         "delete" => {
             if args.len() < 2 {
-                log_err!("Error: Missing PDF file path.");
-                std::process::exit(1);
+                usage_error("Error: Missing PDF file path.");
             }
             let file_path = PathBuf::from(&args[1]);
             let mut pages = Vec::new();
@@ -474,23 +524,20 @@ fn handle_pdf(args: &[String]) {
             while i < args.len() {
                 match args[i].as_str() {
                     "--pages" => {
-                        if i + 1 < args.len() {
-                            pages = args[i + 1]
-                                .split(',')
-                                .filter_map(|s| s.trim().parse::<u32>().ok())
-                                .collect();
-                            i += 1;
+                        if i + 1 >= args.len() {
+                            usage_error("Error: --pages requires a comma-separated list.");
                         }
+                        pages = parse_page_list(&args[i + 1]);
+                        i += 1;
                     }
                     "--overwrite" => overwrite = true,
-                    _ => {}
+                    other => usage_error(&format!("Error: Unknown option '{}'.", other)),
                 }
                 i += 1;
             }
 
             if pages.is_empty() {
-                log_err!("Error: Specify pages to delete with --pages <1,2,...>");
-                std::process::exit(1);
+                usage_error("Error: Specify pages to delete with --pages <1,2,...>");
             }
 
             let options = OutputOptions {
@@ -511,21 +558,20 @@ fn handle_pdf(args: &[String]) {
                 }
                 Err(e) => {
                     log_err!("Error: {}", e);
-                    std::process::exit(1);
+                    std::process::exit(EXIT_CONVERSION);
                 }
             }
         }
         other => {
             log_err!("Unknown PDF command '{}'", other);
-            std::process::exit(1);
+            std::process::exit(EXIT_USAGE);
         }
     }
 }
 
 fn handle_edit(args: &[String]) {
     if args.is_empty() {
-        log_err!("Error: Missing file path for editor.");
-        std::process::exit(1);
+        usage_error("Error: Missing file path for editor.");
     }
     let raw_path = PathBuf::from(&args[0]);
 
@@ -593,6 +639,15 @@ fn handle_status() {
         }
     );
 
+    let document_engine = if morph_core::DocumentEngine::is_msword_available() {
+        "Microsoft Word"
+    } else if morph_core::DocumentEngine::is_libreoffice_available().is_some() {
+        "LibreOffice"
+    } else {
+        "Not available (install Word or LibreOffice for DOCX -> PDF)"
+    };
+    log_info!("Document conversion engine: {}", document_engine);
+
     let reg = ConversionRegistry::new();
     log_info!(
         "\nRegistered Conversion Capabilities ({} operations):",
@@ -601,7 +656,9 @@ fn handle_status() {
     for op in reg.operations() {
         log_info!(
             " - [{}] {} -> {:?}",
-            op.name, op.description, op.target_format
+            op.name,
+            op.description,
+            op.target_format
         );
     }
 }

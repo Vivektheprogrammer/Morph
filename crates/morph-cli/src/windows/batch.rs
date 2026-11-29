@@ -92,16 +92,28 @@ fn check_front_back_pair(stem_a: &str, stem_b: &str) -> Option<std::cmp::Orderin
         if is_front_indicator(last_a) && is_back_indicator(last_b) {
             let prefix_a = &tokens_a[..tokens_a.len() - 1];
             let prefix_b = &tokens_b[..tokens_b.len() - 1];
-            if prefix_a.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
-                == prefix_b.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
+            if prefix_a
+                .iter()
+                .map(|s| s.to_lowercase())
+                .collect::<Vec<_>>()
+                == prefix_b
+                    .iter()
+                    .map(|s| s.to_lowercase())
+                    .collect::<Vec<_>>()
             {
                 return Some(std::cmp::Ordering::Less);
             }
         } else if is_back_indicator(last_a) && is_front_indicator(last_b) {
             let prefix_a = &tokens_a[..tokens_a.len() - 1];
             let prefix_b = &tokens_b[..tokens_b.len() - 1];
-            if prefix_a.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
-                == prefix_b.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
+            if prefix_a
+                .iter()
+                .map(|s| s.to_lowercase())
+                .collect::<Vec<_>>()
+                == prefix_b
+                    .iter()
+                    .map(|s| s.to_lowercase())
+                    .collect::<Vec<_>>()
             {
                 return Some(std::cmp::Ordering::Greater);
             }
@@ -113,16 +125,28 @@ fn check_front_back_pair(stem_a: &str, stem_b: &str) -> Option<std::cmp::Orderin
         if is_front_indicator(first_a) && is_back_indicator(first_b) {
             let suffix_a = &tokens_a[1..];
             let suffix_b = &tokens_b[1..];
-            if suffix_a.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
-                == suffix_b.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
+            if suffix_a
+                .iter()
+                .map(|s| s.to_lowercase())
+                .collect::<Vec<_>>()
+                == suffix_b
+                    .iter()
+                    .map(|s| s.to_lowercase())
+                    .collect::<Vec<_>>()
             {
                 return Some(std::cmp::Ordering::Less);
             }
         } else if is_back_indicator(first_a) && is_front_indicator(first_b) {
             let suffix_a = &tokens_a[1..];
             let suffix_b = &tokens_b[1..];
-            if suffix_a.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
-                == suffix_b.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>()
+            if suffix_a
+                .iter()
+                .map(|s| s.to_lowercase())
+                .collect::<Vec<_>>()
+                == suffix_b
+                    .iter()
+                    .map(|s| s.to_lowercase())
+                    .collect::<Vec<_>>()
             {
                 return Some(std::cmp::Ordering::Greater);
             }
@@ -149,7 +173,11 @@ pub fn document_natural_cmp(a: &Path, b: &Path) -> std::cmp::Ordering {
 /// Appends a debug message to %TEMP%\morph_batch.log
 pub fn log_batch_debug(msg: &str) {
     let temp_log = std::env::temp_dir().join("morph_batch.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(temp_log) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(temp_log)
+    {
         use std::io::Write;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -195,7 +223,10 @@ pub fn coordinate_batch(initial_path: &Path, action_tag: &str) -> Option<Vec<Pat
         });
 
     let mut hasher = DefaultHasher::new();
-    parent_dir.to_string_lossy().to_lowercase().hash(&mut hasher);
+    parent_dir
+        .to_string_lossy()
+        .to_lowercase()
+        .hash(&mut hasher);
     action_tag.hash(&mut hasher);
     let batch_hash = format!("{:016x}", hasher.finish());
 
@@ -224,8 +255,7 @@ pub fn coordinate_batch(initial_path: &Path, action_tag: &str) -> Option<Vec<Pat
     let mutex_name = format!("Local\\Morph_Batch_{}\0", batch_hash);
     let wide_name: Vec<u16> = mutex_name.encode_utf16().collect();
 
-    let mutex_handle: HANDLE =
-        unsafe { CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr()) };
+    let mutex_handle: HANDLE = unsafe { CreateMutexW(std::ptr::null(), 0, wide_name.as_ptr()) };
 
     if mutex_handle == 0 || mutex_handle == -1 {
         // Failed to create mutex, fallback to single file
@@ -369,16 +399,28 @@ mod tests {
         // Document natural sort (Front vs Back semantic awareness)
         let adhar_f = Path::new(r"C:\test\adhar f.jpg");
         let adhar_b = Path::new(r"C:\test\adhar b.jpg");
-        assert_eq!(document_natural_cmp(adhar_f, adhar_b), std::cmp::Ordering::Less);
-        assert_eq!(document_natural_cmp(adhar_b, adhar_f), std::cmp::Ordering::Greater);
+        assert_eq!(
+            document_natural_cmp(adhar_f, adhar_b),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            document_natural_cmp(adhar_b, adhar_f),
+            std::cmp::Ordering::Greater
+        );
 
         let id_front = Path::new(r"C:\test\id_front.png");
         let id_back = Path::new(r"C:\test\id_back.png");
-        assert_eq!(document_natural_cmp(id_front, id_back), std::cmp::Ordering::Less);
+        assert_eq!(
+            document_natural_cmp(id_front, id_back),
+            std::cmp::Ordering::Less
+        );
 
         let card_front = Path::new(r"C:\test\front_card.jpg");
         let card_back = Path::new(r"C:\test\back_card.jpg");
-        assert_eq!(document_natural_cmp(card_front, card_back), std::cmp::Ordering::Less);
+        assert_eq!(
+            document_natural_cmp(card_front, card_back),
+            std::cmp::Ordering::Less
+        );
     }
 
     #[test]
@@ -406,22 +448,20 @@ mod tests {
 
         // Spawn B first (simulating user right-clicking on B)
         let fb_clone = file_b.clone();
-        let handle_b = std::thread::spawn(move || {
-            coordinate_batch(&fb_clone, "test_concurrent")
-        });
+        let handle_b = std::thread::spawn(move || coordinate_batch(&fb_clone, "test_concurrent"));
 
         // Sibling A arrives 25ms later
         std::thread::sleep(Duration::from_millis(25));
         let fa_clone = file_a.clone();
-        let handle_a = std::thread::spawn(move || {
-            coordinate_batch(&fa_clone, "test_concurrent")
-        });
+        let handle_a = std::thread::spawn(move || coordinate_batch(&fa_clone, "test_concurrent"));
 
         let res_b = handle_b.join().unwrap();
         let res_a = handle_a.join().unwrap();
 
         // One of them is the leader (Some), one is the sibling (None)
-        let leader_res = res_b.or(res_a).expect("At least one process must be elected leader");
+        let leader_res = res_b
+            .or(res_a)
+            .expect("At least one process must be elected leader");
         assert_eq!(leader_res.len(), 2);
         // Even though B was launched first by right-click, natural sort puts A first and B second!
         assert_eq!(leader_res[0], file_a);

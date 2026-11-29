@@ -3,32 +3,32 @@
 use eframe::egui::Color32;
 
 // Professional Windows Desktop Palette (Acrobat / Office / Fluent dark)
-pub const BG_APP: Color32 = Color32::from_rgb(17, 19, 24);         // #111318 Application canvas
-pub const BG_SECONDARY: Color32 = Color32::from_rgb(24, 27, 34);   // #181B22 Toolbars & sidebar
-pub const SURFACE_ELEVATED: Color32 = Color32::from_rgb(32, 36, 45);// #20242D Active tabs & cards
-pub const SURFACE_HOVER: Color32 = Color32::from_rgb(40, 45, 57);   // #282D39 Subtle hover
-pub const SURFACE_ACTIVE: Color32 = Color32::from_rgb(48, 54, 68);  // Pressed surface
+pub const BG_APP: Color32 = Color32::from_rgb(17, 19, 24); // #111318 Application canvas
+pub const BG_SECONDARY: Color32 = Color32::from_rgb(24, 27, 34); // #181B22 Toolbars & sidebar
+pub const SURFACE_ELEVATED: Color32 = Color32::from_rgb(32, 36, 45); // #20242D Active tabs & cards
+pub const SURFACE_HOVER: Color32 = Color32::from_rgb(40, 45, 57); // #282D39 Subtle hover
+pub const SURFACE_ACTIVE: Color32 = Color32::from_rgb(48, 54, 68); // Pressed surface
 pub const SURFACE_CARD_SELECTED: Color32 = Color32::from_rgb(26, 36, 56); // Selected thumbnail
 
 // Accents (Morph / Windows Fluent Accent)
-pub const ACCENT: Color32 = Color32::from_rgb(57, 132, 255);       // #3984FF Primary blue
+pub const ACCENT: Color32 = Color32::from_rgb(57, 132, 255); // #3984FF Primary blue
 pub const ACCENT_HOVER: Color32 = Color32::from_rgb(82, 148, 255); // #5294FF
 pub const ACCENT_MUTED: Color32 = Color32::from_rgba_premultiplied(57, 132, 255, 40);
 
 // Destructive (Muted Red)
-pub const DESTRUCTIVE: Color32 = Color32::from_rgb(239, 68, 68);    // #EF4444
-pub const DESTRUCTIVE_BG: Color32 = Color32::from_rgb(55, 20, 24);  // Subtle red background
+pub const DESTRUCTIVE: Color32 = Color32::from_rgb(239, 68, 68); // #EF4444
+pub const DESTRUCTIVE_BG: Color32 = Color32::from_rgb(55, 20, 24); // Subtle red background
 pub const DESTRUCTIVE_BORDER: Color32 = Color32::from_rgb(127, 29, 29);
 pub const DESTRUCTIVE_HOVER: Color32 = Color32::from_rgb(220, 38, 38);
 
 // Typography
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 244, 246);  // #F3F4F6
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(146, 153, 167);// #9299A7
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(105, 112, 126);   // Inactive/shortcuts
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(243, 244, 246); // #F3F4F6
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(146, 153, 167); // #9299A7
+pub const TEXT_MUTED: Color32 = Color32::from_rgb(105, 112, 126); // Inactive/shortcuts
 pub const TEXT_ON_ACCENT: Color32 = Color32::WHITE;
 
 // Borders & Dividers
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(48, 53, 65);   // #303541 Clean 1px border
+pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(48, 53, 65); // #303541 Clean 1px border
 pub const BORDER_LIGHT: Color32 = Color32::from_rgba_premultiplied(255, 255, 255, 18);
 pub const BORDER_SELECTED: Color32 = Color32::from_rgb(57, 132, 255);
 

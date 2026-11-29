@@ -2,7 +2,9 @@
 
 use crate::motion::{self, BUTTON_HOVER_DURATION, BUTTON_PRESS_DURATION};
 use crate::theme::colors;
-use eframe::egui::{Align2, Color32, FontId, Pos2, Rect, Response, Rounding, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align2, Color32, FontId, Pos2, Rect, Response, Rounding, Sense, Stroke, Ui, Vec2,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -60,10 +62,7 @@ impl<'a> MorphButton<'a> {
         btn
     }
 
-    pub fn icon(
-        id_source: &'a str,
-        icon_fn: impl FnOnce(&mut Ui, f32, Color32) + 'a,
-    ) -> Self {
+    pub fn icon(id_source: &'a str, icon_fn: impl FnOnce(&mut Ui, f32, Color32) + 'a) -> Self {
         let mut btn = Self::new(id_source);
         btn.variant = ButtonVariant::IconOnly;
         btn.icon_fn = Some(Box::new(icon_fn));
@@ -151,7 +150,11 @@ impl<'a> MorphButton<'a> {
         // Calculate needed content width
         let text_width = if let Some(t) = self.text {
             let font_id = FontId::proportional(11.5);
-            ui.fonts(|f| f.layout_no_wrap(t.to_string(), font_id, Color32::WHITE).size().x)
+            ui.fonts(|f| {
+                f.layout_no_wrap(t.to_string(), font_id, Color32::WHITE)
+                    .size()
+                    .x
+            })
         } else {
             0.0
         };
@@ -173,87 +176,104 @@ impl<'a> MorphButton<'a> {
 
         let (rect, mut response) = ui.allocate_exact_size(
             desired_size,
-            if self.enabled { Sense::click() } else { Sense::hover() },
+            if self.enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
         );
 
         // Smooth animations using standardized motion tokens
         let is_hovered = response.hovered() && self.enabled;
         let is_pressed = response.is_pointer_button_down_on() && self.enabled;
 
-        let hover_raw = ui.ctx().animate_bool_with_time(id.with("hover"), is_hovered, BUTTON_HOVER_DURATION);
-        let press_raw = ui.ctx().animate_bool_with_time(id.with("press"), is_pressed, BUTTON_PRESS_DURATION);
+        let hover_raw =
+            ui.ctx()
+                .animate_bool_with_time(id.with("hover"), is_hovered, BUTTON_HOVER_DURATION);
+        let press_raw =
+            ui.ctx()
+                .animate_bool_with_time(id.with("press"), is_pressed, BUTTON_PRESS_DURATION);
 
         let hover_t = motion::ease_standard(hover_raw);
         let press_t = motion::ease_exit(press_raw);
 
         // Base colors per variant
-        let (base_bg, hover_bg, press_bg, base_border, hover_border, base_fg, hover_fg) = match self.variant {
-            ButtonVariant::Primary => (
-                colors::ACCENT,
-                colors::ACCENT_HOVER,
-                Color32::from_rgb(43, 114, 230),
-                colors::ACCENT,
-                colors::ACCENT_LIGHT,
-                colors::TEXT_ON_ACCENT,
-                colors::TEXT_ON_ACCENT,
-            ),
-            ButtonVariant::Secondary => (
-                colors::SURFACE_ELEVATED,
-                Color32::from_rgb(40, 45, 55),
-                Color32::from_rgb(27, 30, 38),
-                colors::BORDER_SUBTLE,
-                colors::BORDER_MEDIUM,
-                colors::TEXT_PRIMARY,
-                colors::TEXT_PRIMARY,
-            ),
-            ButtonVariant::IconOnly => {
-                if self.active {
-                    (
-                        colors::SURFACE_ELEVATED,
-                        Color32::from_rgb(40, 45, 55),
-                        Color32::from_rgb(27, 30, 38),
-                        colors::BORDER_SUBTLE,
-                        colors::BORDER_MEDIUM,
-                        colors::ACCENT,
-                        colors::ACCENT_HOVER,
-                    )
-                } else {
-                    (
-                        Color32::TRANSPARENT,
-                        colors::SURFACE_HOVER,
-                        colors::SURFACE_ACTIVE,
-                        Color32::TRANSPARENT,
-                        colors::BORDER_SUBTLE,
-                        colors::TEXT_SECONDARY,
-                        colors::TEXT_PRIMARY,
-                    )
+        let (base_bg, hover_bg, press_bg, base_border, hover_border, base_fg, hover_fg) =
+            match self.variant {
+                ButtonVariant::Primary => (
+                    colors::ACCENT,
+                    colors::ACCENT_HOVER,
+                    Color32::from_rgb(43, 114, 230),
+                    colors::ACCENT,
+                    colors::ACCENT_LIGHT,
+                    colors::TEXT_ON_ACCENT,
+                    colors::TEXT_ON_ACCENT,
+                ),
+                ButtonVariant::Secondary => (
+                    colors::SURFACE_ELEVATED,
+                    Color32::from_rgb(40, 45, 55),
+                    Color32::from_rgb(27, 30, 38),
+                    colors::BORDER_SUBTLE,
+                    colors::BORDER_MEDIUM,
+                    colors::TEXT_PRIMARY,
+                    colors::TEXT_PRIMARY,
+                ),
+                ButtonVariant::IconOnly => {
+                    if self.active {
+                        (
+                            colors::SURFACE_ELEVATED,
+                            Color32::from_rgb(40, 45, 55),
+                            Color32::from_rgb(27, 30, 38),
+                            colors::BORDER_SUBTLE,
+                            colors::BORDER_MEDIUM,
+                            colors::ACCENT,
+                            colors::ACCENT_HOVER,
+                        )
+                    } else {
+                        (
+                            Color32::TRANSPARENT,
+                            colors::SURFACE_HOVER,
+                            colors::SURFACE_ACTIVE,
+                            Color32::TRANSPARENT,
+                            colors::BORDER_SUBTLE,
+                            colors::TEXT_SECONDARY,
+                            colors::TEXT_PRIMARY,
+                        )
+                    }
                 }
-            }
-            ButtonVariant::Destructive => (
-                Color32::TRANSPARENT,
-                Color32::from_rgba_premultiplied(239, 68, 68, 30),
-                Color32::from_rgba_premultiplied(239, 68, 68, 55),
-                Color32::TRANSPARENT,
-                Color32::from_rgba_premultiplied(239, 68, 68, 70),
-                colors::TEXT_SECONDARY,
-                colors::DESTRUCTIVE,
-            ),
-            ButtonVariant::Ghost => (
-                Color32::TRANSPARENT,
-                colors::SURFACE_HOVER,
-                colors::SURFACE_ACTIVE,
-                Color32::TRANSPARENT,
-                colors::BORDER_SUBTLE,
-                colors::TEXT_SECONDARY,
-                colors::TEXT_PRIMARY,
-            ),
-        };
+                ButtonVariant::Destructive => (
+                    Color32::TRANSPARENT,
+                    Color32::from_rgba_premultiplied(239, 68, 68, 30),
+                    Color32::from_rgba_premultiplied(239, 68, 68, 55),
+                    Color32::TRANSPARENT,
+                    Color32::from_rgba_premultiplied(239, 68, 68, 70),
+                    colors::TEXT_SECONDARY,
+                    colors::DESTRUCTIVE,
+                ),
+                ButtonVariant::Ghost => (
+                    Color32::TRANSPARENT,
+                    colors::SURFACE_HOVER,
+                    colors::SURFACE_ACTIVE,
+                    Color32::TRANSPARENT,
+                    colors::BORDER_SUBTLE,
+                    colors::TEXT_SECONDARY,
+                    colors::TEXT_PRIMARY,
+                ),
+            };
 
         // Determine animated rendering colors
         let (bg_color, border_color, fg_color) = if !self.enabled {
             (
-                if self.variant == ButtonVariant::Primary { Color32::from_rgb(24, 27, 34) } else { Color32::TRANSPARENT },
-                if self.variant == ButtonVariant::Primary { colors::BORDER_SUBTLE } else { Color32::TRANSPARENT },
+                if self.variant == ButtonVariant::Primary {
+                    Color32::from_rgb(24, 27, 34)
+                } else {
+                    Color32::TRANSPARENT
+                },
+                if self.variant == ButtonVariant::Primary {
+                    colors::BORDER_SUBTLE
+                } else {
+                    Color32::TRANSPARENT
+                },
                 colors::TEXT_MUTED,
             )
         } else {
@@ -271,13 +291,18 @@ impl<'a> MorphButton<'a> {
 
         // 2. Paint border stroke
         if border_color != Color32::TRANSPARENT {
-            ui.painter().rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_color));
+            ui.painter()
+                .rect_stroke(rect, rounding, Stroke::new(1.0_f32, border_color));
         }
 
         // 3. Paint subtle keyboard focus ring if focused
         if response.has_focus() {
             let focus_rect = rect.expand(1.5);
-            ui.painter().rect_stroke(focus_rect, Rounding::same(5.0), Stroke::new(1.5_f32, colors::ACCENT));
+            ui.painter().rect_stroke(
+                focus_rect,
+                Rounding::same(5.0),
+                Stroke::new(1.5_f32, colors::ACCENT),
+            );
         }
 
         // 4. Render content (icon + label) perfectly centered inside button rect
@@ -291,11 +316,12 @@ impl<'a> MorphButton<'a> {
                 Pos2::new(current_x + (self.icon_size * 0.5), center_y),
                 Vec2::splat(self.icon_size),
             );
-            let mut icon_ui = ui.new_child(
-                eframe::egui::UiBuilder::new()
-                    .max_rect(icon_rect)
-                    .layout(eframe::egui::Layout::centered_and_justified(eframe::egui::Direction::LeftToRight)),
-            );
+            let mut icon_ui =
+                ui.new_child(eframe::egui::UiBuilder::new().max_rect(icon_rect).layout(
+                    eframe::egui::Layout::centered_and_justified(
+                        eframe::egui::Direction::LeftToRight,
+                    ),
+                ));
             icon(&mut icon_ui, self.icon_size, fg_color);
             current_x += self.icon_size + 6.0;
         }

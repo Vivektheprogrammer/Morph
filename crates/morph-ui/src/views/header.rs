@@ -76,7 +76,8 @@ pub fn render_header(
 
                     if let Some(name) = active_doc_name {
                         ui.add_space(8.0);
-                        let (sep_rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 14.0), Sense::hover());
+                        let (sep_rect, _) =
+                            ui.allocate_exact_size(Vec2::new(1.0, 14.0), Sense::hover());
                         ui.painter().line_segment(
                             [sep_rect.min, sep_rect.max],
                             Stroke::new(1.0_f32, colors::BORDER_SUBTLE),
@@ -87,7 +88,10 @@ pub fn render_header(
                         let max_len = if header_width < 1300.0 { 24 } else { 42 };
                         let display_name = if name.chars().count() > max_len {
                             let prefix: String = name.chars().take(max_len / 2).collect();
-                            let suffix: String = name.chars().skip(name.chars().count().saturating_sub((max_len / 2) - 3)).collect();
+                            let suffix: String = name
+                                .chars()
+                                .skip(name.chars().count().saturating_sub((max_len / 2) - 3))
+                                .collect();
                             format!("{}...{}", prefix, suffix)
                         } else {
                             name.to_string()

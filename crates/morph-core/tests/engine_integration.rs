@@ -199,7 +199,8 @@ fn test_merge_all_files_preserves_order() {
         custom_filename: Some("merged_doc.pdf".to_string()),
         ..Default::default()
     };
-    let merged_pdf = PdfEngine::merge_all_files(&[pdf1.clone(), img2.clone()], &merged_options).unwrap();
+    let merged_pdf =
+        PdfEngine::merge_all_files(&[pdf1.clone(), img2.clone()], &merged_options).unwrap();
     assert!(merged_pdf.exists());
     assert_eq!(PdfEngine::page_count(&merged_pdf).unwrap(), 2);
 

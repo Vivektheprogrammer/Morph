@@ -14,13 +14,13 @@ use morph_core::engines::pdf::{PageSpec, PdfEngine};
 use morph_core::output::OutputOptions;
 use motion::Spring;
 use state::{
-    get_cache_dir, hash_path, render_single_page_preview_bg, spawn_workers,
-    BackgroundEvent, DocumentState, FileLoadRequest, InsertPosition, TextureRequest,
+    cleanup_cache_dir, get_cache_dir, hash_path, spawn_workers, BackgroundEvent, DocumentState,
+    FileLoadRequest, InsertPosition, PdfPageSource, TextureRequest,
 };
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc;
 use theme::colors;
 use views::bottom_bar::render_bottom_bar;
 use views::canvas::render_canvas;
@@ -45,8 +45,8 @@ struct MorphApp {
     thumb_textures: HashMap<usize, egui::TextureHandle>,
     preview_textures: HashMap<usize, egui::TextureHandle>,
     requested_textures: HashSet<(usize, bool)>,
-    pending_previews: Arc<Mutex<HashSet<(u64, u32)>>>,
-    _thumb_queue_tx: mpsc::Sender<(PathBuf, PathBuf, u64)>,
+    failed_textures: HashSet<(usize, bool)>,
+    texture_lru: std::collections::VecDeque<(usize, bool)>,
     texture_request_tx: mpsc::Sender<TextureRequest>,
     file_loader_tx: mpsc::Sender<FileLoadRequest>,
     event_rx: mpsc::Receiver<BackgroundEvent>,
@@ -64,7 +64,7 @@ struct MorphApp {
 
 impl MorphApp {
     fn new(initial_files: Vec<PathBuf>) -> Self {
-        let (thumb_queue_tx, texture_request_tx, file_loader_tx, event_rx) = spawn_workers();
+        let (texture_request_tx, file_loader_tx, event_rx) = spawn_workers();
 
         let mut app = Self {
             _input_file: initial_files.first().cloned(),
@@ -78,8 +78,8 @@ impl MorphApp {
             thumb_textures: HashMap::new(),
             preview_textures: HashMap::new(),
             requested_textures: HashSet::new(),
-            pending_previews: Arc::new(Mutex::new(HashSet::new())),
-            _thumb_queue_tx: thumb_queue_tx,
+            failed_textures: HashSet::new(),
+            texture_lru: std::collections::VecDeque::new(),
             texture_request_tx,
             file_loader_tx,
             event_rx,
@@ -114,11 +114,13 @@ impl MorphApp {
     }
 
     fn active_document(&self) -> Option<&DocumentState> {
-        self.active_doc_id.and_then(|id| self.documents.iter().find(|d| d.id == id))
+        self.active_doc_id
+            .and_then(|id| self.documents.iter().find(|d| d.id == id))
     }
 
     fn active_document_mut(&mut self) -> Option<&mut DocumentState> {
-        self.active_doc_id.and_then(|id| self.documents.iter_mut().find(|d| d.id == id))
+        self.active_doc_id
+            .and_then(|id| self.documents.iter_mut().find(|d| d.id == id))
     }
 
     fn switch_to_document(&mut self, doc_id: usize) {
@@ -138,7 +140,11 @@ impl MorphApp {
 
         let doc_info = if let Some(new_doc) = self.active_document() {
             let rot = if let Some(idx) = new_doc.selected_page_index {
-                new_doc.pages.get(idx).map(|p| p.rotation_degrees as f32).unwrap_or(0.0)
+                new_doc
+                    .pages
+                    .get(idx)
+                    .map(|p| p.rotation_degrees as f32)
+                    .unwrap_or(0.0)
             } else {
                 0.0
             };
@@ -194,7 +200,11 @@ impl MorphApp {
                 if self.documents.is_empty() {
                     self.active_doc_id = None;
                 } else {
-                    let next_idx = if idx < self.documents.len() { idx } else { self.documents.len() - 1 };
+                    let next_idx = if idx < self.documents.len() {
+                        idx
+                    } else {
+                        self.documents.len() - 1
+                    };
                     let next_id = self.documents[next_idx].id;
                     self.active_doc_id = None;
                     self.switch_to_document(next_id);
@@ -243,7 +253,12 @@ impl MorphApp {
         });
     }
 
-    fn insert_pages_into_active(&mut self, files: Vec<PathBuf>, position: InsertPosition, now: f64) {
+    fn insert_pages_into_active(
+        &mut self,
+        files: Vec<PathBuf>,
+        position: InsertPosition,
+        now: f64,
+    ) {
         let active_id = match self.active_doc_id {
             Some(id) => id,
             None => {
@@ -270,7 +285,11 @@ impl MorphApp {
 
         self.is_loading_files = true;
         let count = files.len();
-        self.notify(format!("Inserting pages from {} file(s)...", count), false, now);
+        self.notify(
+            format!("Inserting pages from {} file(s)...", count),
+            false,
+            now,
+        );
 
         let start_page_id = self.next_page_id;
         self.next_page_id += files.len() * 100 + 100;
@@ -284,15 +303,132 @@ impl MorphApp {
         });
     }
 
-    fn request_texture(&mut self, id: usize, path: PathBuf, is_preview: bool) {
-        let key = (id, is_preview);
+    /// Queues a texture decode/render for a page. PDF pages carry their source
+    /// coordinates so the worker can render the page itself when the cached PNG
+    /// does not exist yet.
+    fn request_page_texture(&mut self, page: &state::PageItem, is_preview: bool) {
+        let key = (page.id, is_preview);
+
+        // Already decoded: refresh its position in the LRU and stop.
+        let already_loaded = if is_preview {
+            self.preview_textures.contains_key(&page.id)
+        } else {
+            self.thumb_textures.contains_key(&page.id)
+        };
+        if already_loaded {
+            self.touch_texture(key);
+            return;
+        }
+
+        if self.requested_textures.contains(&key) || self.failed_textures.contains(&key) {
+            return;
+        }
+
+        let path = if is_preview {
+            page.highres_path.as_ref().or(page.thumbnail_path.as_ref())
+        } else {
+            page.thumbnail_path.as_ref().or(page.highres_path.as_ref())
+        };
+
+        let Some(path) = path.cloned() else {
+            return;
+        };
+
+        let source = if page.is_image {
+            None
+        } else {
+            Some(PdfPageSource {
+                pdf_path: page.source_file.clone(),
+                page_number: page.original_page_num,
+                dpi: if is_preview { 180 } else { 72 },
+            })
+        };
+
         if self.requested_textures.insert(key) {
             let _ = self.texture_request_tx.send(TextureRequest {
-                id,
+                id: page.id,
                 path,
                 is_preview,
+                source,
             });
         }
+    }
+
+    fn page_by_id(&self, id: usize) -> Option<state::PageItem> {
+        self.documents
+            .iter()
+            .flat_map(|doc| doc.pages.iter())
+            .find(|page| page.id == id)
+            .cloned()
+    }
+
+    /// Marks a texture as recently used so the LRU keeps visible pages alive.
+    fn touch_texture(&mut self, key: (usize, bool)) {
+        self.texture_lru.retain(|entry| *entry != key);
+        self.texture_lru.push_back(key);
+    }
+
+    /// Stores a decoded texture and evicts the least-recently-used ones once a
+    /// budget is exceeded. Without this, a long editing session kept every
+    /// previewed page resident in GPU memory.
+    fn store_texture(
+        &mut self,
+        ctx: &egui::Context,
+        id: usize,
+        is_preview: bool,
+        image: egui::ColorImage,
+    ) {
+        let name = if is_preview {
+            format!("prev_{}", id)
+        } else {
+            format!("thumb_{}", id)
+        };
+        let handle = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+
+        if is_preview {
+            self.preview_textures.insert(id, handle);
+        } else {
+            self.thumb_textures.insert(id, handle);
+        }
+        self.requested_textures.remove(&(id, is_preview));
+        self.touch_texture((id, is_preview));
+        self.evict_textures();
+    }
+
+    fn evict_textures(&mut self) {
+        const MAX_THUMBS: usize = 400;
+        const MAX_PREVIEWS: usize = 12;
+
+        let mut index = 0;
+        while self.preview_textures.len() > MAX_PREVIEWS && index < self.texture_lru.len() {
+            let key = self.texture_lru[index];
+            if key.1 && self.preview_textures.remove(&key.0).is_some() {
+                self.texture_lru.remove(index);
+                continue;
+            }
+            index += 1;
+        }
+
+        index = 0;
+        while self.thumb_textures.len() > MAX_THUMBS && index < self.texture_lru.len() {
+            let key = self.texture_lru[index];
+            if !key.1 && self.thumb_textures.remove(&key.0).is_some() {
+                self.texture_lru.remove(index);
+                continue;
+            }
+            index += 1;
+        }
+
+        // Forget LRU entries whose texture has already been dropped.
+        let preview_keys: HashSet<usize> = self.preview_textures.keys().copied().collect();
+        let thumb_keys: HashSet<usize> = self.thumb_textures.keys().copied().collect();
+        self.texture_lru.retain(|(id, is_preview)| {
+            if *is_preview {
+                preview_keys.contains(id)
+            } else {
+                thumb_keys.contains(id)
+            }
+        });
     }
 
     fn undo(&mut self, now: f64) {
@@ -327,7 +463,11 @@ impl MorphApp {
         if let Some(final_deg) = rot_info {
             self.canvas_rotation_spring.set_target(final_deg as f32);
             self.canvas_rotation_spring.snap_to_target();
-            self.notify(format!("Rotated page {} to {}°", idx + 1, final_deg), false, now);
+            self.notify(
+                format!("Rotated page {} to {}°", idx + 1, final_deg),
+                false,
+                now,
+            );
         }
     }
 
@@ -351,7 +491,11 @@ impl MorphApp {
                     self.canvas_rotation_spring.snap_to_target();
                 }
             }
-            self.notify(format!("Rotated all {} pages by {}°", total, degrees), false, now);
+            self.notify(
+                format!("Rotated all {} pages by {}°", total, degrees),
+                false,
+                now,
+            );
         }
     }
 
@@ -434,7 +578,11 @@ impl MorphApp {
                 doc.pages.insert(to_idx, item);
                 doc.selected_page_index = Some(to_idx);
                 doc.save_history();
-                self.notify(format!("Moved page {} to position {}", from_idx + 1, to_idx + 1), false, now);
+                self.notify(
+                    format!("Moved page {} to position {}", from_idx + 1, to_idx + 1),
+                    false,
+                    now,
+                );
             }
         }
     }
@@ -566,7 +714,11 @@ impl eframe::App for MorphApp {
                     self.zoom_spring.snap_to_target();
                     self.canvas_rotation_spring.set_target(0.0);
                     self.canvas_rotation_spring.snap_to_target();
-                    self.notify(format!("Opened '{}' ({} pages)", fname, page_count), false, now);
+                    self.notify(
+                        format!("Opened '{}' ({} pages)", fname, page_count),
+                        false,
+                        now,
+                    );
                 }
                 BackgroundEvent::PagesInserted {
                     doc_id,
@@ -585,23 +737,30 @@ impl eframe::App for MorphApp {
                         self.notify(format!("Inserted {} page(s)", count), false, now);
                     }
                 }
-                BackgroundEvent::TextureDecoded { id, is_preview, image } => {
-                    if is_preview {
-                        let handle = ctx.load_texture(format!("prev_{}", id), image, egui::TextureOptions::LINEAR);
-                        self.preview_textures.insert(id, handle);
-                    } else {
-                        let handle = ctx.load_texture(format!("thumb_{}", id), image, egui::TextureOptions::LINEAR);
-                        self.thumb_textures.insert(id, handle);
-                    }
+                BackgroundEvent::TextureDecoded {
+                    id,
+                    is_preview,
+                    image,
+                } => {
+                    self.store_texture(ctx, id, is_preview, image);
                     ctx.request_repaint();
                 }
-                BackgroundEvent::SnippetLoaded { id, text } => {
-                    for doc in &mut self.documents {
-                        if let Some(p) = doc.pages.iter_mut().find(|p| p.id == id) {
-                            p.text_snippet = Some(text);
-                            break;
-                        }
-                    }
+                BackgroundEvent::TextureFailed {
+                    id,
+                    is_preview,
+                    message,
+                } => {
+                    self.requested_textures.remove(&(id, is_preview));
+                    self.failed_textures.insert((id, is_preview));
+
+                    // Show a neutral placeholder so the page does not spin forever,
+                    // and surface the real reason once per distinct failure.
+                    let placeholder =
+                        egui::ColorImage::new([8, 8], egui::Color32::from_rgb(226, 232, 240));
+                    self.store_texture(ctx, id, is_preview, placeholder);
+                    self.status_message = format!("Preview unavailable: {}", message);
+                    self.status_is_error = true;
+                    ctx.request_repaint();
                 }
             }
         }
@@ -617,11 +776,14 @@ impl eframe::App for MorphApp {
 
         // Lazy-load logo
         if self.logo_texture.is_none() {
-            if let Ok(img) = image::load_from_memory(include_bytes!("../../../assets/logo_fluent.png")) {
+            if let Ok(img) =
+                image::load_from_memory(include_bytes!("../../../assets/logo_fluent.png"))
+            {
                 let rgba = img.to_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba.into_raw());
-                self.logo_texture = Some(ctx.load_texture("app_logo", color_img, egui::TextureOptions::LINEAR));
+                self.logo_texture =
+                    Some(ctx.load_texture("app_logo", color_img, egui::TextureOptions::LINEAR));
             }
         }
 
@@ -631,10 +793,7 @@ impl eframe::App for MorphApp {
         let is_hovering = !hovered_files.is_empty();
 
         if !dropped_files.is_empty() {
-            let paths: Vec<PathBuf> = dropped_files
-                .into_iter()
-                .filter_map(|d| d.path)
-                .collect();
+            let paths: Vec<PathBuf> = dropped_files.into_iter().filter_map(|d| d.path).collect();
             if !paths.is_empty() {
                 if self.documents.is_empty() {
                     self.open_documents(paths, now);
@@ -663,7 +822,8 @@ impl eframe::App for MorphApp {
             }
         });
 
-        if !is_ctrl && pointer_in_central && scroll_y.abs() > 0.5 && self.zoom_spring.value <= 1.25 {
+        if !is_ctrl && pointer_in_central && scroll_y.abs() > 0.5 && self.zoom_spring.value <= 1.25
+        {
             self.scroll_accumulator += scroll_y;
             if self.scroll_accumulator <= -30.0 && (now - self.last_page_scroll_time) > 0.12 {
                 let mut nav_info = None;
@@ -728,7 +888,10 @@ impl eframe::App for MorphApp {
         // Open document: Ctrl+O
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::O)) {
             if let Some(files) = rfd::FileDialog::new()
-                .add_filter("Supported Files", &["pdf", "png", "jpg", "jpeg", "webp", "bmp"])
+                .add_filter(
+                    "Supported Files",
+                    &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
+                )
                 .pick_files()
             {
                 self.open_documents(files, now);
@@ -818,17 +981,18 @@ impl eframe::App for MorphApp {
         }
 
         // Active document data cache
-        let (active_name_owned, active_pages_count, can_undo, can_redo, active_sel_idx) = if let Some(doc) = self.active_document() {
-            (
-                Some(doc.file_name.clone()),
-                doc.pages.len(),
-                doc.can_undo(),
-                doc.can_redo(),
-                doc.selected_page_index,
-            )
-        } else {
-            (None, 0, false, false, None)
-        };
+        let (active_name_owned, active_pages_count, can_undo, can_redo, active_sel_idx) =
+            if let Some(doc) = self.active_document() {
+                (
+                    Some(doc.file_name.clone()),
+                    doc.pages.len(),
+                    doc.can_undo(),
+                    doc.can_redo(),
+                    doc.selected_page_index,
+                )
+            } else {
+                (None, 0, false, false, None)
+            };
 
         // 1. TOP PANELS (Header, Document Tabs, Main Consolidated Toolbar)
         egui::TopBottomPanel::top("top_panel")
@@ -857,15 +1021,14 @@ impl eframe::App for MorphApp {
                 }
 
                 // B. Document Tabs (rendered when documents exist)
-                let tabs_act = render_document_tabs(
-                    ui,
-                    &self.documents,
-                    self.active_doc_id,
-                );
+                let tabs_act = render_document_tabs(ui, &self.documents, self.active_doc_id);
 
                 if tabs_act.open_new_document {
                     if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("Supported Files", &["pdf", "png", "jpg", "jpeg", "webp", "bmp"])
+                        .add_filter(
+                            "Supported Files",
+                            &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
+                        )
                         .pick_files()
                     {
                         self.open_documents(files, now);
@@ -915,7 +1078,8 @@ impl eframe::App for MorphApp {
                     self.delete_selected(now);
                 }
                 if toolbar_act.zoom_delta.abs() > 0.001 {
-                    let new_target = (self.zoom_spring.target + toolbar_act.zoom_delta).clamp(0.25, 4.0);
+                    let new_target =
+                        (self.zoom_spring.target + toolbar_act.zoom_delta).clamp(0.25, 4.0);
                     self.zoom_spring.set_target(new_target);
                 }
                 if toolbar_act.reset_zoom {
@@ -929,12 +1093,16 @@ impl eframe::App for MorphApp {
                     let fit_h = (self.central_panel_rect.height() - 48.0).max(200.0);
                     let base_w = fit_h * 0.7727_f32;
                     if base_w > 0.0 {
-                        self.zoom_spring.set_target((avail_w / base_w).clamp(0.5, 3.0));
+                        self.zoom_spring
+                            .set_target((avail_w / base_w).clamp(0.5, 3.0));
                     }
                 }
                 if toolbar_act.insert_pages {
                     if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("Supported Files", &["pdf", "png", "jpg", "jpeg", "webp", "bmp"])
+                        .add_filter(
+                            "Supported Files",
+                            &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
+                        )
                         .pick_files()
                     {
                         self.insert_pages_into_active(files, self.insert_position, now);
@@ -971,7 +1139,8 @@ impl eframe::App for MorphApp {
         } else {
             // D. LEFT PAGE NAVIGATION SIDEBAR (Collapsible, virtualized)
             if !self.sidebar_collapsed {
-                let active_pages: Vec<state::PageItem> = self.active_document()
+                let active_pages: Vec<state::PageItem> = self
+                    .active_document()
                     .map(|d| d.pages.clone())
                     .unwrap_or_default();
 
@@ -989,8 +1158,10 @@ impl eframe::App for MorphApp {
                         );
 
                         // Queue decoded textures for visible cards on-demand off UI thread
-                        for (id, path) in action.request_textures {
-                            self.request_texture(id, path, false);
+                        for (id, _path) in action.request_textures {
+                            if let Some(page) = self.page_by_id(id) {
+                                self.request_page_texture(&page, false);
+                            }
                         }
 
                         if action.toggle_sidebar {
@@ -1040,48 +1211,29 @@ impl eframe::App for MorphApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::none().fill(colors::BG_APP))
                 .show(ctx, |ui| {
-                self.central_panel_rect = ui.max_rect();
+                    self.central_panel_rect = ui.max_rect();
 
-                let active_page_opt = self.active_document().and_then(|doc| {
-                    doc.selected_page_index.and_then(|idx| doc.pages.get(idx).cloned())
-                });
+                    let active_page_opt = self.active_document().and_then(|doc| {
+                        doc.selected_page_index
+                            .and_then(|idx| doc.pages.get(idx).cloned())
+                    });
 
-                if let Some(page) = active_page_opt {
-                    let action = render_canvas(
-                        ui,
-                        &page,
-                        self.zoom_spring.value,
-                        self.canvas_rotation_spring.value,
-                        &self.preview_textures,
-                        &self.thumb_textures,
-                    );
+                    if let Some(page) = active_page_opt {
+                        let action = render_canvas(
+                            ui,
+                            &page,
+                            self.zoom_spring.value,
+                            self.canvas_rotation_spring.value,
+                            &self.preview_textures,
+                            &self.thumb_textures,
+                        );
 
-                    // Queue high-res preview decode in background if needed
-                    if let Some((id, path)) = action.request_preview {
-                        if !page.is_image {
-                            let hash = hash_path(&page.source_file);
-                            let p_num = page.original_page_num;
-                            let should_spawn = if let Ok(mut set) = self.pending_previews.lock() {
-                                set.insert((hash, p_num))
-                            } else {
-                                false
-                            };
-                            if should_spawn {
-                                let bg_path = page.source_file.clone();
-                                let bg_cache = get_cache_dir();
-                                let bg_pending = self.pending_previews.clone();
-                                std::thread::spawn(move || {
-                                    render_single_page_preview_bg(&bg_path, &bg_cache, hash, p_num);
-                                    if let Ok(mut set) = bg_pending.lock() {
-                                        set.remove(&(hash, p_num));
-                                    }
-                                });
-                            }
+                        // Queue high-res preview render/decode in the background.
+                        if action.request_preview.is_some() {
+                            self.request_page_texture(&page, true);
                         }
-                        self.request_texture(id, path, true);
                     }
-                }
-            });
+                });
         }
 
         // RENDER DROPZONE OVERLAY
@@ -1092,12 +1244,7 @@ impl eframe::App for MorphApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        let cache_dir = get_cache_dir();
-        if let Ok(entries) = std::fs::read_dir(&cache_dir) {
-            for entry in entries.flatten() {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
+        cleanup_cache_dir();
     }
 }
 
@@ -1105,7 +1252,9 @@ fn main() -> eframe::Result<()> {
     let args: Vec<String> = env::args().collect();
     let initial_files: Vec<PathBuf> = args.into_iter().skip(1).map(PathBuf::from).collect();
 
-    let icon_data = if let Ok(img) = image::load_from_memory(include_bytes!("../../../assets/logo_fluent.png")) {
+    let icon_data = if let Ok(img) =
+        image::load_from_memory(include_bytes!("../../../assets/logo_fluent.png"))
+    {
         let rgba = img.to_rgba8();
         let (width, height) = rgba.dimensions();
         Some(egui::IconData {

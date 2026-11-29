@@ -92,11 +92,14 @@ impl ToastManager {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing = egui::Vec2::new(8.0, 0.0);
                                 draw_toast_icon(ui, toast.kind, alpha);
-                                ui.label(
-                                    RichText::new(&toast.message)
-                                        .size(11.5)
-                                        .color(Color32::from_rgba_unmultiplied(241, 245, 249, (255.0 * alpha) as u8)),
-                                );
+                                ui.label(RichText::new(&toast.message).size(11.5).color(
+                                    Color32::from_rgba_unmultiplied(
+                                        241,
+                                        245,
+                                        249,
+                                        (255.0 * alpha) as u8,
+                                    ),
+                                ));
                             });
                         });
                 });
@@ -141,8 +144,20 @@ fn draw_toast_icon(ui: &mut egui::Ui, kind: ToastKind, alpha: f32) {
         }
         ToastKind::Error => {
             let d = 3.2_f32;
-            ui.painter().line_segment([Pos2::new(center.x - d, center.y - d), Pos2::new(center.x + d, center.y + d)], stroke);
-            ui.painter().line_segment([Pos2::new(center.x + d, center.y - d), Pos2::new(center.x - d, center.y + d)], stroke);
+            ui.painter().line_segment(
+                [
+                    Pos2::new(center.x - d, center.y - d),
+                    Pos2::new(center.x + d, center.y + d),
+                ],
+                stroke,
+            );
+            ui.painter().line_segment(
+                [
+                    Pos2::new(center.x + d, center.y - d),
+                    Pos2::new(center.x - d, center.y + d),
+                ],
+                stroke,
+            );
         }
         ToastKind::Info => {
             ui.painter().circle_filled(center, 2.5, fg_col);

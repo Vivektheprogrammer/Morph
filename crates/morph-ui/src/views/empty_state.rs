@@ -37,9 +37,11 @@ pub fn render_empty_state(
                 ui.add_space(6.0);
 
                 ui.label(
-                    RichText::new("Arrange, rotate, reorder, or merge multiple files into a clean PDF.")
-                        .size(13.0)
-                        .color(colors::TEXT_SECONDARY),
+                    RichText::new(
+                        "Arrange, rotate, reorder, or merge multiple files into a clean PDF.",
+                    )
+                    .size(13.0)
+                    .color(colors::TEXT_SECONDARY),
                 );
                 ui.add_space(16.0);
 
@@ -77,9 +79,16 @@ pub fn render_empty_state(
                 .rounding(Rounding::same(6.0))
                 .min_size(Vec2::new(170.0, 36.0));
 
-                if ui.add(add_btn).on_hover_text("Open file chooser dialog").clicked() {
+                if ui
+                    .add(add_btn)
+                    .on_hover_text("Open file chooser dialog")
+                    .clicked()
+                {
                     if let Some(files) = rfd::FileDialog::new()
-                        .add_filter("Supported Files", &["pdf", "png", "jpg", "jpeg", "webp", "bmp"])
+                        .add_filter(
+                            "Supported Files",
+                            &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
+                        )
                         .pick_files()
                     {
                         picked_files = Some(files);

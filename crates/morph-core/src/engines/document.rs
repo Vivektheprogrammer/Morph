@@ -110,17 +110,9 @@ impl DocumentEngine {
             )));
         }
 
-        if destination.exists() {
-            fs::remove_file(&destination)?;
-        }
-
-        fs::rename(&staging_path, &destination).map_err(|e| {
-            MorphError::IoError(std::io::Error::other(format!(
-                "Failed to finalize output to '{}': {}",
-                destination.display(),
-                e
-            )))
-        })?;
+        // Atomic, non-destructive replacement: if this fails the previous
+        // destination file is left untouched.
+        OutputManager::atomic_replace_path(&staging_path, &destination)?;
 
         guard.keep = true;
         Ok(destination)
