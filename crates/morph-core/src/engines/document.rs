@@ -44,23 +44,27 @@ impl DocumentEngine {
 
     /// Checks if LibreOffice headless binary is installed
     pub fn is_libreoffice_available() -> Option<PathBuf> {
-        let candidates = [
+        let installed = [
             PathBuf::from(r"C:\Program Files\LibreOffice\program\soffice.exe"),
             PathBuf::from(r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"),
-            PathBuf::from("soffice"),
         ];
+        let exe_name = format!("soffice{}", std::env::consts::EXE_SUFFIX);
+        let on_path = std::env::var_os("PATH").unwrap_or_default();
 
-        for path in &candidates {
-            if path.exists() {
-                return Some(path.clone());
-            }
-        }
-        None
+        installed
+            .into_iter()
+            .chain(std::env::split_paths(&on_path).map(|dir| dir.join(&exe_name)))
+            .find(|path| path.is_file())
     }
 
     /// Converts a document (DOCX, DOC, ODT, RTF) to PDF with maximum fidelity.
     pub fn convert_to_pdf(input_path: &Path, output_options: &OutputOptions) -> Result<PathBuf> {
-        let destination = OutputManager::resolve_destination(input_path, "pdf", output_options)?;
+        // Word resolves relative paths against its own folder, not ours.
+        let destination = std::path::absolute(OutputManager::resolve_destination(
+            input_path,
+            "pdf",
+            output_options,
+        )?)?;
         let parent_dir = destination.parent().unwrap_or_else(|| Path::new("."));
 
         let temp_filename = format!(
@@ -120,34 +124,28 @@ impl DocumentEngine {
 
     #[cfg(windows)]
     fn convert_with_msword(input_path: &Path, staging_output: &Path) -> Result<()> {
-        let in_str = input_path
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('\'', "''");
-        let out_str = staging_output
-            .to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('\'', "''");
+        // Paths are passed as environment variables, never spliced into the
+        // script: a filename may contain quotes or `$(...)`.
+        let in_path = input_path.to_string_lossy();
+        let out_path = staging_output.to_string_lossy();
 
         // PowerShell COM script to convert DOCX -> PDF with full formatting fidelity
-        let ps_script = format!(
-            r#"$ErrorActionPreference = 'Stop';
+        const PS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop';
 $word = New-Object -ComObject Word.Application;
 $word.Visible = $false;
 $word.DisplayAlerts = 0;
-try {{
-    $doc = $word.Documents.Open('{in_str}');
-    if ($null -eq $doc) {{
-        throw "Could not open document '{in_str}'";
-    }}
-    $doc.ExportAsFixedFormat('{out_str}', 17);
+try {
+    $doc = $word.Documents.Open($env:MORPH_DOC_INPUT);
+    if ($null -eq $doc) {
+        throw "Could not open document '$env:MORPH_DOC_INPUT'";
+    }
+    $doc.ExportAsFixedFormat($env:MORPH_DOC_OUTPUT, 17);
     $doc.Close([ref]$false);
-}} finally {{
+} finally {
     $word.Quit();
     [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null;
-}}
-"#
-        );
+}
+"#;
 
         #[cfg(windows)]
         use std::os::windows::process::CommandExt;
@@ -164,8 +162,10 @@ try {{
                 "-WindowStyle",
                 "Hidden",
                 "-Command",
-                &ps_script,
+                PS_SCRIPT,
             ])
+            .env("MORPH_DOC_INPUT", in_path.trim_start_matches(r"\\?\"))
+            .env("MORPH_DOC_OUTPUT", out_path.trim_start_matches(r"\\?\"))
             .output()?;
 
         if !output.status.success() {
@@ -191,7 +191,14 @@ try {{
         input_path: &Path,
         staging_output: &Path,
     ) -> Result<()> {
-        let temp_dir = staging_output.parent().unwrap_or_else(|| Path::new("."));
+        // LibreOffice always names its output <stem>.pdf and silently overwrites,
+        // so give it a private directory where no user file can be in the way.
+        let parent = staging_output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty());
+        let work_dir = tempfile::Builder::new()
+            .prefix(".morph-tmp-")
+            .tempdir_in(parent.unwrap_or_else(|| Path::new(".")))?;
         #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -206,7 +213,7 @@ try {{
                 "--convert-to",
                 "pdf",
                 "--outdir",
-                &temp_dir.to_string_lossy(),
+                &work_dir.path().to_string_lossy(),
                 &input_path.to_string_lossy(),
             ])
             .output()?;
@@ -219,17 +226,38 @@ try {{
             )));
         }
 
-        // LibreOffice writes to temp_dir/<stem>.pdf, so copy to staging_output if different
-        let stem = input_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("doc");
-        let lo_pdf = temp_dir.join(format!("{}.pdf", stem));
-        if lo_pdf.exists() && lo_pdf != staging_output {
-            std::fs::copy(&lo_pdf, staging_output)?;
-            let _ = std::fs::remove_file(lo_pdf);
+        let stem = input_path.file_stem().unwrap_or_default();
+        let mut produced = work_dir.path().join(stem).into_os_string();
+        produced.push(".pdf");
+        let produced = PathBuf::from(produced);
+        if produced.exists() {
+            fs::rename(produced, staging_output)?;
         }
 
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libreoffice_does_not_touch_existing_pdf_with_same_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("report.v2.docx");
+        let existing = dir.path().join("report.v2.pdf");
+        let staging = dir.path().join("staging.pdf");
+        fs::write(&input, "doc").unwrap();
+        fs::write(&existing, "keep me").unwrap();
+
+        // Stand-in for soffice: writes <outdir>\\report.v2.pdf (%5 is --outdir).
+        let fake = dir.path().join("soffice.cmd");
+        fs::write(&fake, "@echo new>\"%~5\\report.v2.pdf\"\r\n").unwrap();
+
+        DocumentEngine::convert_with_libreoffice(&fake, &input, &staging).unwrap();
+
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
+        assert!(fs::read_to_string(&staging).unwrap().starts_with("new"));
     }
 }

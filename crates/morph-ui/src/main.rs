@@ -651,36 +651,10 @@ impl MorphApp {
                     .unwrap_or("output.pdf");
                 self.notify(format!("Exported successfully to '{}'", fname), false, now);
 
-                #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    const CREATE_NO_WINDOW: u32 = 0x08000000;
-                    let ps_script = format!(
-                        r#"[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;
-$template = [Windows.UI.Notifications.ToastTemplateType]::ToastText02;
-$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent($template);
-$textNodes = $xml.GetElementsByTagName('text');
-$textNodes.Item(0).AppendChild($xml.CreateTextNode("Morph - Export Complete")) | Out-Null;
-$textNodes.Item(1).AppendChild($xml.CreateTextNode("Saved {}")) | Out-Null;
-$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);
-$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Morph');
-$notifier.Show($toast);
-"#,
-                        fname
-                    );
-                    let mut cmd = std::process::Command::new("powershell.exe");
-                    cmd.creation_flags(CREATE_NO_WINDOW);
-                    let _ = cmd
-                        .args([
-                            "-NoProfile",
-                            "-NonInteractive",
-                            "-WindowStyle",
-                            "Hidden",
-                            "-Command",
-                            &ps_script,
-                        ])
-                        .spawn();
-                }
+                morph_core::notify::send_notification(
+                    "Morph - Export Complete",
+                    &format!("Saved {}", fname),
+                );
             }
             Err(e) => {
                 self.notify(format!("Export failed: {}", e), true, now);

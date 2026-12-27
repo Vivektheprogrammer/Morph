@@ -3,6 +3,7 @@ pub mod engines;
 pub mod error;
 pub mod format;
 pub mod job;
+pub mod notify;
 pub mod output;
 pub mod registry;
 
