@@ -690,3 +690,19 @@ pub fn icon_pdf(ui: &mut Ui, size: f32, color: Color32) {
     let painter = ui.painter_at(rect);
     paint_icon_pdf(&painter, rect.center(), size, color);
 }
+
+/// Two arrows squeezing towards a centre line.
+pub fn icon_compress(ui: &mut Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), eframe::egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let stroke = Stroke::new(1.5_f32, color);
+    let c = rect.center();
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * size, c.y + y * size);
+
+    painter.line_segment([at(-0.36, 0.0), at(0.36, 0.0)], stroke);
+    for side in [-1.0_f32, 1.0] {
+        painter.line_segment([at(0.0, side * 0.46), at(0.0, side * 0.16)], stroke);
+        painter.line_segment([at(-0.18, side * 0.32), at(0.0, side * 0.16)], stroke);
+        painter.line_segment([at(0.18, side * 0.32), at(0.0, side * 0.16)], stroke);
+    }
+}

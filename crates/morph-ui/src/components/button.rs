@@ -209,6 +209,16 @@ impl<'a> MorphButton<'a> {
                     colors::TEXT_ON_ACCENT,
                     colors::TEXT_ON_ACCENT,
                 ),
+                // A toggled-on button, such as one whose panel is open.
+                ButtonVariant::Secondary if self.active => (
+                    colors::SURFACE_CARD_SELECTED,
+                    colors::SURFACE_CARD_SELECTED,
+                    colors::SURFACE_ACTIVE,
+                    colors::ACCENT,
+                    colors::ACCENT_HOVER,
+                    colors::TEXT_PRIMARY,
+                    colors::TEXT_PRIMARY,
+                ),
                 ButtonVariant::Secondary => (
                     colors::SURFACE_ELEVATED,
                     Color32::from_rgb(40, 45, 55),

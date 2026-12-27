@@ -1,6 +1,6 @@
 //! JPEG, PNG and WebP compression.
 
-use super::{pdf::otsu_threshold, CompressOptions, Compressed};
+use super::{jpegtran, pdf::otsu_threshold, CompressOptions, Compressed};
 use crate::error::{MorphError, Result};
 use ::image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use ::image::codecs::png::{PngDecoder, PngEncoder};
@@ -78,7 +78,7 @@ fn done(data: Vec<u8>) -> Result<Compressed> {
 
 /// Drops EXIF, XMP, IPTC and comments without touching the image data. Colour
 /// information is kept, and so is the orientation.
-fn strip_jpeg(data: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn strip_jpeg(data: &[u8]) -> Option<Vec<u8>> {
     let orientation = JpegDecoder::new(Cursor::new(data))
         .ok()?
         .orientation()
@@ -149,6 +149,17 @@ fn strip_jpeg(data: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
+/// Shrinks a JPEG without changing any pixel, then drops metadata if asked.
+fn lossless_jpeg(data: &[u8], options: &CompressOptions) -> Result<Vec<u8>> {
+    let optimized = jpegtran::optimize(data)
+        .filter(|smaller| smaller.len() < data.len())
+        .unwrap_or_else(|| data.to_vec());
+    match options.strip_metadata {
+        true => strip_jpeg(&optimized).ok_or_else(|| image_error("Malformed JPEG")),
+        false => Ok(optimized),
+    }
+}
+
 pub(super) fn compress_jpeg(data: &[u8], options: &CompressOptions) -> Result<Compressed> {
     if options.monochrome {
         return Err(MorphError::UnsupportedFormat(
@@ -156,11 +167,8 @@ pub(super) fn compress_jpeg(data: &[u8], options: &CompressOptions) -> Result<Co
         ));
     }
     if options.quality.is_none() && !needs_pixels(options) {
-        // Re-encoding a JPEG is always lossy, so lossless means metadata only.
-        return match options.strip_metadata {
-            true => done(strip_jpeg(data).ok_or_else(|| image_error("Malformed JPEG"))?),
-            false => done(data.to_vec()),
-        };
+        // Re-encoding a JPEG is always lossy, so only its packing is rebuilt.
+        return done(lossless_jpeg(data, options)?);
     }
 
     let decoder = JpegDecoder::new(Cursor::new(data)).map_err(image_error)?;
@@ -186,10 +194,7 @@ pub(super) fn compress_jpeg(data: &[u8], options: &CompressOptions) -> Result<Co
 
     // Recompressing an already small JPEG can grow it; keep the original then.
     if out.len() >= data.len() && !needs_pixels(options) {
-        return match options.strip_metadata {
-            true => done(strip_jpeg(data).unwrap_or(out)),
-            false => done(data.to_vec()),
-        };
+        return done(lossless_jpeg(data, options)?);
     }
     done(out)
 }

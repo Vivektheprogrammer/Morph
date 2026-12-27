@@ -636,27 +636,43 @@ impl MorphApp {
         };
         let page_specs = self.page_specs();
 
+        // A single picture keeps its own format; everything else becomes a PDF.
+        let picture = self.compression.save_format(&page_specs);
+        let extension = picture.clone().unwrap_or_else(|| "pdf".to_string());
         let default_name = first_file
             .file_stem()
             .and_then(|s| s.to_str())
-            .map(|s| format!("{}_edited.pdf", s))
-            .unwrap_or_else(|| "morph_export.pdf".to_string());
+            .map(|s| format!("{}_edited.{}", s, extension))
+            .unwrap_or_else(|| format!("morph_export.{}", extension));
 
         let default_dir = first_file.parent().unwrap_or_else(|| Path::new("."));
 
         let save_target = rfd::FileDialog::new()
             .set_directory(default_dir)
             .set_file_name(&default_name)
-            .add_filter("PDF Document (*.pdf)", &["pdf"])
+            .add_filter(
+                format!("{} (*.{})", extension.to_uppercase(), extension),
+                &[extension.as_str()],
+            )
             .save_file();
 
-        let target_path = match save_target {
+        let mut target_path = match save_target {
             Some(p) => p,
             None => return,
         };
+        // Never write one format under another format's name.
+        if picture.is_some()
+            && !target_path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(&extension))
+        {
+            target_path
+                .as_mut_os_string()
+                .push(format!(".{}", extension));
+        }
 
-        if self.compression.enabled() {
-            self.notify("Exporting and compressing...", false, now);
+        if picture.is_some() || self.compression.enabled() {
+            self.notify("Saving...", false, now);
             self.compression.start_export(page_specs, target_path, ctx);
             return;
         }
@@ -991,6 +1007,12 @@ impl eframe::App for MorphApp {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
                 // A. Top Application Header
+                let export_label = self
+                    .compression
+                    .save_format(&self.page_specs())
+                    .map_or("Export PDF".to_string(), |f| {
+                        format!("Save {}", f.to_uppercase())
+                    });
                 let header_act = render_header(
                     ui,
                     self.logo_texture.as_ref(),
@@ -999,6 +1021,7 @@ impl eframe::App for MorphApp {
                     can_redo,
                     active_pages_count,
                     self.compression.open,
+                    &export_label,
                 );
 
                 if header_act.toggle_compression {
@@ -1133,9 +1156,20 @@ impl eframe::App for MorphApp {
             let specs = self.page_specs();
             self.compression.update_estimate(&specs, ctx);
             egui::SidePanel::right("compression_panel")
-                .exact_width(250.0)
+                .exact_width(270.0)
                 .resizable(false)
-                .show(ctx, |ui| self.compression.show(ui));
+                .frame(
+                    egui::Frame::none()
+                        .fill(colors::BG_SECONDARY)
+                        .inner_margin(egui::Margin::same(14.0)),
+                )
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        // Leave room for the scroll bar.
+                        ui.set_max_width(ui.available_width() - 10.0);
+                        self.compression.show(ui, &specs);
+                    });
+                });
         }
 
         // 3. CENTRAL WORKSPACE AREA & SIDEBAR

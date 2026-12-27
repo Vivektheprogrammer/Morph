@@ -18,6 +18,7 @@ pub fn render_header(
     can_redo: bool,
     pages_count: usize,
     compression_open: bool,
+    export_label: &str,
 ) -> HeaderAction {
     let mut action = HeaderAction {
         undo: false,
@@ -38,10 +39,10 @@ pub fn render_header(
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let export_enabled = pages_count > 0;
 
-                if MorphButton::primary("hdr_export_btn", "Export PDF")
+                if MorphButton::primary("hdr_export_btn", export_label)
                     .icon_fn(icons::icon_export)
                     .enabled(export_enabled)
-                    .tooltip("Export active document as PDF")
+                    .tooltip("Save the active document")
                     .shortcut("Ctrl+S")
                     .show(ui)
                     .clicked()
@@ -51,9 +52,12 @@ pub fn render_header(
 
                 if pages_count > 0 {
                     ui.add_space(8.0);
-                    if ui
-                        .selectable_label(compression_open, "Compress")
-                        .on_hover_text("Compression & size optimization")
+                    if MorphButton::secondary("hdr_compress_btn", "Compress")
+                        .icon_fn(icons::icon_compress)
+                        .active(compression_open)
+                        .min_width(96.0)
+                        .tooltip("Compression & size optimization")
+                        .show(ui)
                         .clicked()
                     {
                         action.toggle_compression = true;

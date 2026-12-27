@@ -1,6 +1,7 @@
 //! File size optimization for PDF, JPEG, PNG and WebP.
 
 mod image;
+mod jpegtran;
 mod pdf;
 
 use crate::error::{MorphError, Result};

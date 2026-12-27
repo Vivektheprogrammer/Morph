@@ -15,6 +15,7 @@ lopdf = "0.39"
 miniz_oxide = "0.8"
 webp = { version = "0.3", default-features = false }
 oxipng = { version = "9", default-features = false, features = ["parallel"] }
+mozjpeg-sys = "2"
 fax = "0.2"
 tempfile = "3.17"
 winreg = "0.52"

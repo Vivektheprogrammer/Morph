@@ -1,6 +1,6 @@
 //! Structural PDF optimization and embedded image downsampling.
 
-use super::{CompressOptions, Compressed};
+use super::{image::strip_jpeg, jpegtran, CompressOptions, Compressed};
 use crate::error::{MorphError, Result};
 use ::image::{imageops::FilterType, DynamicImage, GrayImage, ImageFormat, RgbImage};
 use lopdf::content::Content;
@@ -43,6 +43,7 @@ pub(super) fn compress(data: &[u8], options: &CompressOptions) -> Result<Compres
     doc.prune_objects();
     deduplicate_streams(&mut doc);
     recompress_streams(&mut doc);
+    optimize_jpegs(&mut doc, options.strip_metadata);
 
     Ok(Compressed {
         data: save_smallest(&mut doc, page_count)?,
@@ -708,6 +709,27 @@ fn recompress_streams(doc: &mut Document) {
                 .dict
                 .set("Filter", Object::Name(b"FlateDecode".to_vec()));
             stream.set_content(packed);
+        }
+    }
+}
+
+/// Losslessly re-packs embedded JPEGs, and removes the camera and location data
+/// they carry when metadata is being stripped.
+fn optimize_jpegs(doc: &mut Document, strip_metadata: bool) {
+    for object in doc.objects.values_mut() {
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        if !is_name(stream.dict.get(b"Filter").ok(), b"DCTDecode") {
+            continue;
+        }
+        let mut best = jpegtran::optimize(&stream.content)
+            .filter(|smaller| smaller.len() < stream.content.len());
+        if strip_metadata {
+            best = strip_jpeg(best.as_deref().unwrap_or(&stream.content)).or(best);
+        }
+        if let Some(content) = best {
+            stream.set_content(content);
         }
     }
 }

@@ -216,13 +216,34 @@ fn compress_file_names_output_and_never_touches_source() {
 fn compress_file_writes_nothing_when_there_is_no_gain() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("photo.jpg");
-    std::fs::write(&input, encoded(ImageFormat::Jpeg)).unwrap();
+    // Already optimized, so a second pass has nothing left to do.
+    let optimized = run(&encoded(ImageFormat::Jpeg), &CompressOptions::default()).data;
+    std::fs::write(&input, optimized).unwrap();
 
     let report =
         CompressEngine::compress_file(&input, &CompressOptions::default(), &Default::default())
             .unwrap();
     assert!(report.output.is_none());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn lossless_jpeg_shrinks_without_changing_pixels() {
+    let source = encoded(ImageFormat::Jpeg);
+    let result = run(&source, &CompressOptions::default());
+    assert!(result.data.len() < source.len());
+    let decode = |data: &[u8]| ::image::load_from_memory(data).unwrap().to_rgb8();
+    assert_eq!(decode(&result.data), decode(&source));
+}
+
+#[test]
+fn lossless_jpeg_keeps_damaged_or_extended_files_as_they_are() {
+    let mut extended = encoded(ImageFormat::Jpeg);
+    extended.extend_from_slice(b"motion photo video");
+    assert_eq!(run(&extended, &CompressOptions::default()).data, extended);
+
+    let truncated = encoded(ImageFormat::Jpeg)[..2000].to_vec();
+    assert_eq!(run(&truncated, &CompressOptions::default()).data, truncated);
 }
 
 #[test]
