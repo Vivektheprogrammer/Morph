@@ -8,7 +8,7 @@ mod theme;
 mod views;
 
 use components::dropzone::render_dropzone_overlay;
-use components::toast::{ToastKind, ToastManager};
+use components::toast::ToastManager;
 use eframe::egui;
 use morph_core::engines::pdf::{PageSpec, PdfEngine};
 use morph_core::output::OutputOptions;
@@ -24,12 +24,11 @@ use std::sync::mpsc;
 use theme::colors;
 use views::bottom_bar::render_bottom_bar;
 use views::canvas::render_canvas;
+use views::command_bar::{render_command_bar, CommandBarState};
 use views::compress_panel::CompressPanel;
 use views::document_tabs::render_document_tabs;
-use views::empty_state::render_empty_state;
-use views::header::render_header;
+use views::empty_state::{pick_files, render_empty_state};
 use views::page_rail::render_page_rail;
-use views::toolbar::render_toolbar;
 
 struct MorphApp {
     _input_file: Option<PathBuf>,
@@ -37,6 +36,7 @@ struct MorphApp {
     active_doc_id: Option<usize>,
     next_doc_id: usize,
     next_page_id: usize,
+    window_title: String,
     status_message: String,
     status_is_error: bool,
     is_loading_files: bool,
@@ -51,7 +51,6 @@ struct MorphApp {
     texture_request_tx: mpsc::Sender<TextureRequest>,
     file_loader_tx: mpsc::Sender<FileLoadRequest>,
     event_rx: mpsc::Receiver<BackgroundEvent>,
-    logo_texture: Option<egui::TextureHandle>,
 
     // Smooth Motion & Animation Engine
     zoom_spring: Spring,
@@ -74,7 +73,8 @@ impl MorphApp {
             active_doc_id: None,
             next_doc_id: 1,
             next_page_id: 1,
-            status_message: "Ready".to_string(),
+            window_title: String::new(),
+            status_message: String::new(),
             status_is_error: false,
             is_loading_files: false,
             thumb_textures: HashMap::new(),
@@ -85,7 +85,6 @@ impl MorphApp {
             texture_request_tx,
             file_loader_tx,
             event_rx,
-            logo_texture: None,
             zoom_spring: Spring::new(1.0),
             canvas_rotation_spring: Spring::new(0.0),
             scroll_accumulator: 0.0,
@@ -105,15 +104,12 @@ impl MorphApp {
     }
 
     fn notify(&mut self, msg: impl Into<String>, is_error: bool, now: f64) {
-        let text = msg.into();
-        self.status_message = text.clone();
+        self.status_message = msg.into();
         self.status_is_error = is_error;
-        let kind = if is_error {
-            ToastKind::Error
-        } else {
-            ToastKind::Success
-        };
-        self.toasts.push(text, kind, now);
+        // Routine edits only update the status bar; failures also interrupt.
+        if is_error {
+            self.toasts.error(&self.status_message, "", now);
+        }
     }
 
     fn active_document(&self) -> Option<&DocumentState> {
@@ -161,7 +157,7 @@ impl MorphApp {
             self.zoom_spring.snap_to_target();
             self.canvas_rotation_spring.set_target(rot);
             self.canvas_rotation_spring.snap_to_target();
-            self.status_message = format!("Active: '{}'", name);
+            self.status_message = name;
             self.status_is_error = false;
         }
     }
@@ -241,7 +237,15 @@ impl MorphApp {
         }
         self.is_loading_files = true;
         let count = files.len();
-        self.notify(format!("Opening {} document(s)...", count), false, now);
+        self.notify(
+            format!(
+                "Opening {} file{}…",
+                count,
+                if count == 1 { "" } else { "s" }
+            ),
+            false,
+            now,
+        );
 
         let start_doc_id = self.next_doc_id;
         self.next_doc_id += files.len() + 10;
@@ -289,7 +293,11 @@ impl MorphApp {
         self.is_loading_files = true;
         let count = files.len();
         self.notify(
-            format!("Inserting pages from {} file(s)...", count),
+            format!(
+                "Adding pages from {} file{}…",
+                count,
+                if count == 1 { "" } else { "s" }
+            ),
             false,
             now,
         );
@@ -607,16 +615,37 @@ impl MorphApp {
             .unwrap_or_default()
     }
 
-    fn announce_export(&mut self, out: &Path, now: f64) {
+    fn save_failed(&mut self, reason: &str, now: f64) {
+        self.status_message = "Couldn't save the file".to_string();
+        self.status_is_error = true;
+        self.toasts.error("Couldn't save the file", reason, now);
+    }
+
+    fn announce_export(&mut self, ctx: &egui::Context, out: &Path, now: f64) {
         let fname = out
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("output.pdf");
-        self.notify(format!("Exported successfully to '{}'", fname), false, now);
-        morph_core::notify::send_notification(
-            "Morph - Export Complete",
-            &format!("Saved {}", fname),
-        );
+        self.status_message = format!("Saved {}", fname);
+        self.status_is_error = false;
+
+        let folder = out
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let size = std::fs::metadata(out)
+            .map(|m| format!("{} · ", morph_core::format_size(m.len())))
+            .unwrap_or_default();
+        self.toasts
+            .saved(out.to_path_buf(), format!("{}{}", size, folder), now);
+
+        // A Windows notification only helps if the user has looked away.
+        if ctx.input(|i| i.viewport().focused) == Some(false) {
+            morph_core::notify::send_notification(
+                "Morph - Export Complete",
+                &format!("Saved {}", fname),
+            );
+        }
     }
 
     fn export_result(&mut self, ctx: &egui::Context, now: f64) {
@@ -687,9 +716,9 @@ impl MorphApp {
         };
 
         match PdfEngine::assemble_document(&page_specs, &output_options) {
-            Ok(out) => self.announce_export(&out, now),
+            Ok(out) => self.announce_export(ctx, &out, now),
             Err(e) => {
-                self.notify(format!("Export failed: {}", e), true, now);
+                self.save_failed(&e.to_string(), now);
             }
         }
     }
@@ -721,7 +750,12 @@ impl eframe::App for MorphApp {
                     self.canvas_rotation_spring.set_target(0.0);
                     self.canvas_rotation_spring.snap_to_target();
                     self.notify(
-                        format!("Opened '{}' ({} pages)", fname, page_count),
+                        format!(
+                            "Opened {} ({} page{})",
+                            fname,
+                            page_count,
+                            if page_count == 1 { "" } else { "s" }
+                        ),
                         false,
                         now,
                     );
@@ -740,7 +774,11 @@ impl eframe::App for MorphApp {
                             doc.selected_page_index = Some(actual_idx);
                         }
                         doc.save_history();
-                        self.notify(format!("Inserted {} page(s)", count), false, now);
+                        self.notify(
+                            format!("Added {} page{}", count, if count == 1 { "" } else { "s" }),
+                            false,
+                            now,
+                        );
                     }
                 }
                 BackgroundEvent::TextureDecoded {
@@ -780,17 +818,13 @@ impl eframe::App for MorphApp {
             ctx.request_repaint();
         }
 
-        // Lazy-load logo
-        if self.logo_texture.is_none() {
-            if let Ok(img) =
-                image::load_from_memory(include_bytes!("../../../assets/logo_fluent.png"))
-            {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(size, &rgba.into_raw());
-                self.logo_texture =
-                    Some(ctx.load_texture("app_logo", color_img, egui::TextureOptions::LINEAR));
-            }
+        // The window title names the open document.
+        let title = self
+            .active_document()
+            .map_or("Morph".to_string(), |d| format!("{} - Morph", d.file_name));
+        if title != self.window_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.window_title = title;
         }
 
         // Native OS Drag and Drop Files handling
@@ -893,13 +927,7 @@ impl eframe::App for MorphApp {
 
         // Open document: Ctrl+O
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::O)) {
-            if let Some(files) = rfd::FileDialog::new()
-                .add_filter(
-                    "Supported Files",
-                    &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
-                )
-                .pick_files()
-            {
+            if let Some(files) = pick_files() {
                 self.open_documents(files, now);
             }
         }
@@ -987,70 +1015,27 @@ impl eframe::App for MorphApp {
         }
 
         // Active document data cache
-        let (active_name_owned, active_pages_count, can_undo, can_redo, active_sel_idx) =
+        let (active_pages_count, can_undo, can_redo, active_sel_idx) =
             if let Some(doc) = self.active_document() {
                 (
-                    Some(doc.file_name.clone()),
                     doc.pages.len(),
                     doc.can_undo(),
                     doc.can_redo(),
                     doc.selected_page_index,
                 )
             } else {
-                (None, 0, false, false, None)
+                (0, false, false, None)
             };
 
-        // 1. TOP PANELS (Header, Document Tabs, Main Consolidated Toolbar)
+        // 1. Tabs and the command bar
+        let show_tabs = !self.documents.is_empty();
         egui::TopBottomPanel::top("top_panel")
             .frame(egui::Frame::none())
-            .show(ctx, |ui| {
+            .show_separator_line(false)
+            .show_animated(ctx, show_tabs, |ui| {
                 ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
 
-                // A. Top Application Header
-                let export_label = self
-                    .compression
-                    .save_format(&self.page_specs())
-                    .map_or("Export PDF".to_string(), |f| {
-                        format!("Save {}", f.to_uppercase())
-                    });
-                let header_act = render_header(
-                    ui,
-                    self.logo_texture.as_ref(),
-                    active_name_owned.as_deref(),
-                    can_undo,
-                    can_redo,
-                    active_pages_count,
-                    self.compression.open,
-                    &export_label,
-                );
-
-                if header_act.toggle_compression {
-                    self.compression.open = !self.compression.open;
-                }
-                if header_act.undo {
-                    self.undo(now);
-                }
-                if header_act.redo {
-                    self.redo(now);
-                }
-                if header_act.export {
-                    self.export_result(ctx, now);
-                }
-
-                // B. Document Tabs (rendered when documents exist)
                 let tabs_act = render_document_tabs(ui, &self.documents, self.active_doc_id);
-
-                if tabs_act.open_new_document {
-                    if let Some(files) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Supported Files",
-                            &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
-                        )
-                        .pick_files()
-                    {
-                        self.open_documents(files, now);
-                    }
-                }
                 if let Some(target_id) = tabs_act.switch_to_document {
                     self.switch_to_document(target_id);
                 }
@@ -1058,54 +1043,103 @@ impl eframe::App for MorphApp {
                     self.close_document(target_id, now);
                 }
 
-                // C. Main Consolidated Editing Toolbar
-                let toolbar_act = render_toolbar(
+                let save_label = self
+                    .compression
+                    .save_format(&self.page_specs())
+                    .map_or("Save PDF".to_string(), |f| {
+                        format!("Save {}", f.to_uppercase())
+                    });
+                let act = render_command_bar(
                     ui,
-                    active_sel_idx.is_some(),
-                    active_pages_count,
-                    self.zoom_spring.value,
-                    self.insert_position,
-                    self.sidebar_collapsed,
+                    CommandBarState {
+                        has_page: active_sel_idx.is_some(),
+                        page_count: active_pages_count,
+                        can_undo,
+                        can_redo,
+                        sidebar_open: !self.sidebar_collapsed,
+                        compression_open: self.compression.open,
+                        insert_position: self.insert_position,
+                        save_label: &save_label,
+                    },
                 );
 
-                if toolbar_act.toggle_sidebar {
+                if act.toggle_sidebar {
                     self.sidebar_collapsed = !self.sidebar_collapsed;
                 }
-                if toolbar_act.rotate_left {
-                    if let Some(idx) = active_sel_idx {
+                if act.open || tabs_act.open_new_document {
+                    if let Some(files) = pick_files() {
+                        self.open_documents(files, now);
+                    }
+                }
+                if act.insert_pages {
+                    if let Some(files) = pick_files() {
+                        self.insert_pages_into_active(files, self.insert_position, now);
+                    }
+                }
+                if let Some(pos) = act.insert_pos_changed {
+                    self.insert_position = pos;
+                }
+                if act.undo {
+                    self.undo(now);
+                }
+                if act.redo {
+                    self.redo(now);
+                }
+                if let Some(idx) = active_sel_idx {
+                    if act.rotate_left {
                         self.rotate_single_page(idx, -90, now);
                     }
-                }
-                if toolbar_act.rotate_right {
-                    if let Some(idx) = active_sel_idx {
+                    if act.rotate_right {
                         self.rotate_single_page(idx, 90, now);
                     }
-                }
-                if toolbar_act.flip_180 {
-                    if let Some(idx) = active_sel_idx {
+                    if act.flip_180 {
                         self.rotate_single_page(idx, 180, now);
                     }
-                }
-                if toolbar_act.duplicate_page {
-                    if let Some(idx) = active_sel_idx {
+                    if act.duplicate_page {
                         self.duplicate_page_at(idx, now);
                     }
                 }
-                if toolbar_act.delete_page {
+                if act.delete_page {
                     self.delete_selected(now);
                 }
-                if toolbar_act.zoom_delta.abs() > 0.001 {
-                    let new_target =
-                        (self.zoom_spring.target + toolbar_act.zoom_delta).clamp(0.25, 4.0);
+                if act.rotate_all {
+                    self.rotate_all_pages(90, now);
+                }
+                if act.toggle_compression {
+                    self.compression.open = !self.compression.open;
+                }
+                if act.save {
+                    self.export_result(ctx, now);
+                }
+            });
+
+        // 2. Status bar and zoom
+        let show_status =
+            !self.documents.is_empty() || self.is_loading_files || self.status_is_error;
+        egui::TopBottomPanel::bottom("bottom_panel")
+            .frame(
+                egui::Frame::none()
+                    .fill(colors::CHROME)
+                    .inner_margin(egui::Margin::symmetric(12.0, 0.0)),
+            )
+            .show_animated(ctx, show_status, |ui| {
+                let zoom = render_bottom_bar(
+                    ui,
+                    &self.status_message,
+                    self.status_is_error,
+                    active_pages_count,
+                    active_sel_idx,
+                    self.zoom_spring.value,
+                    self.is_loading_files,
+                );
+                if zoom.delta != 0.0 {
+                    let new_target = (self.zoom_spring.target + zoom.delta).clamp(0.25, 4.0);
                     self.zoom_spring.set_target(new_target);
                 }
-                if toolbar_act.reset_zoom {
+                if zoom.reset || zoom.fit_page {
                     self.zoom_spring.set_target(1.0);
                 }
-                if toolbar_act.fit_page {
-                    self.zoom_spring.set_target(1.0);
-                }
-                if toolbar_act.fit_width {
+                if zoom.fit_width {
                     let avail_w = (self.central_panel_rect.width() - 60.0).max(300.0);
                     let fit_h = (self.central_panel_rect.height() - 48.0).max(200.0);
                     let base_w = fit_h * 0.7727_f32;
@@ -1114,42 +1148,12 @@ impl eframe::App for MorphApp {
                             .set_target((avail_w / base_w).clamp(0.5, 3.0));
                     }
                 }
-                if toolbar_act.insert_pages {
-                    if let Some(files) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Supported Files",
-                            &["pdf", "png", "jpg", "jpeg", "webp", "bmp"],
-                        )
-                        .pick_files()
-                    {
-                        self.insert_pages_into_active(files, self.insert_position, now);
-                    }
-                }
-                if toolbar_act.rotate_all {
-                    self.rotate_all_pages(90, now);
-                }
-                if let Some(pos) = toolbar_act.insert_pos_changed {
-                    self.insert_position = pos;
-                }
             });
-
-        // 2. BOTTOM STATUS BAR
-        egui::TopBottomPanel::bottom("bottom_panel").show(ctx, |ui| {
-            render_bottom_bar(
-                ui,
-                &self.status_message,
-                self.status_is_error,
-                active_pages_count,
-                active_sel_idx,
-                self.zoom_spring.value,
-                self.is_loading_files,
-            );
-        });
 
         // Compression panel and its background jobs
         match self.compression.poll() {
-            Some(Ok(path)) => self.announce_export(&path, now),
-            Some(Err(e)) => self.notify(format!("Export failed: {}", e), true, now),
+            Some(Ok(path)) => self.announce_export(ctx, &path, now),
+            Some(Err(e)) => self.save_failed(&e, now),
             None => {}
         }
         if self.compression.open && !self.documents.is_empty() {
@@ -1160,8 +1164,8 @@ impl eframe::App for MorphApp {
                 .resizable(false)
                 .frame(
                     egui::Frame::none()
-                        .fill(colors::BG_SECONDARY)
-                        .inner_margin(egui::Margin::same(14.0)),
+                        .fill(colors::CHROME)
+                        .inner_margin(egui::Margin::same(16.0)),
                 )
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1174,11 +1178,13 @@ impl eframe::App for MorphApp {
 
         // 3. CENTRAL WORKSPACE AREA & SIDEBAR
         if self.documents.is_empty() {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                if let Some(picked) = render_empty_state(ui, self.logo_texture.as_ref()) {
-                    self.open_documents(picked, now);
-                }
-            });
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().fill(colors::CANVAS))
+                .show(ctx, |ui| {
+                    if let Some(picked) = render_empty_state(ui) {
+                        self.open_documents(picked, now);
+                    }
+                });
         } else {
             // D. LEFT PAGE NAVIGATION SIDEBAR (Collapsible, virtualized)
             if !self.sidebar_collapsed {
@@ -1188,9 +1194,13 @@ impl eframe::App for MorphApp {
                     .unwrap_or_default();
 
                 egui::SidePanel::left("vertical_page_rail")
-                    .exact_width(220.0)
+                    .exact_width(148.0)
                     .resizable(false)
-                    .frame(egui::Frame::none().fill(colors::BG_SECONDARY))
+                    .frame(
+                        egui::Frame::none()
+                            .fill(colors::CHROME)
+                            .inner_margin(egui::Margin::symmetric(0.0, 6.0)),
+                    )
                     .show(ctx, |ui| {
                         let action = render_page_rail(
                             ui,
@@ -1207,9 +1217,6 @@ impl eframe::App for MorphApp {
                             }
                         }
 
-                        if action.toggle_sidebar {
-                            self.sidebar_collapsed = true;
-                        }
                         if let Some(idx) = action.selected {
                             let mut target_rot = None;
                             if let Some(doc) = self.active_document_mut() {
@@ -1252,7 +1259,7 @@ impl eframe::App for MorphApp {
 
             // E. MAIN DOCUMENT CANVAS
             egui::CentralPanel::default()
-                .frame(egui::Frame::none().fill(colors::BG_APP))
+                .frame(egui::Frame::none().fill(colors::CANVAS))
                 .show(ctx, |ui| {
                     self.central_panel_rect = ui.max_rect();
 
@@ -1280,7 +1287,7 @@ impl eframe::App for MorphApp {
         }
 
         // RENDER DROPZONE OVERLAY
-        render_dropzone_overlay(ctx, is_hovering);
+        render_dropzone_overlay(ctx, is_hovering, !self.documents.is_empty());
 
         // RENDER TOAST STACK
         self.toasts.render(ctx);
@@ -1326,6 +1333,9 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "Morph Editor",
         options,
-        Box::new(|_cc| Ok(Box::new(MorphApp::new(initial_files)))),
+        Box::new(|cc| {
+            theme::install_fonts(&cc.egui_ctx);
+            Ok(Box::new(MorphApp::new(initial_files)))
+        }),
     )
 }

@@ -1,8 +1,10 @@
-//! "Compression & Size Optimization" panel: settings, live size estimate and
+//! The Compress side panel: settings, live size estimate and
 //! background export.
 
+use crate::components::button;
+use crate::icons;
 use crate::state::get_cache_dir;
-use crate::theme::colors;
+use crate::theme::{self, colors};
 use eframe::egui::{self, RichText, Ui};
 use morph_core::engines::pdf::{PageSpec, PdfEngine};
 use morph_core::output::{OutputManager, OutputOptions};
@@ -333,49 +335,42 @@ impl CompressPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, pages: &[PageSpec]) {
-        style_controls(ui);
+        ui.spacing_mut().item_spacing.y = 6.0;
         let format = picture_format(pages);
-        let picture = self.save_format(pages);
-        let kind = picture
-            .as_ref()
-            .map_or("PDF".to_string(), |f| f.to_ascii_uppercase());
-        ui.label(
-            RichText::new("Compress")
-                .size(15.0)
-                .strong()
-                .color(colors::TEXT_PRIMARY),
-        );
-        ui.label(
-            RichText::new(match picture {
-                Some(_) => format!("Applied when you click Save {}", kind),
-                None => "Applied when you click Export PDF".to_string(),
-            })
-            .size(11.0)
-            .color(colors::TEXT_SECONDARY),
-        );
-        ui.add_space(12.0);
+        let is_picture = self.save_format(pages).is_some();
+
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Compress")
+                    .font(theme::semibold(16.0))
+                    .color(colors::TEXT),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if button::command(ui, icons::CLOSE, None, "Close", true, false).clicked() {
+                    self.open = false;
+                }
+            });
+        });
+        ui.add_space(4.0);
 
         if let Some(format) = format {
-            section(ui, "SAVE AS");
+            section(ui, "Save as");
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for (as_pdf, label) in [(false, format.to_ascii_uppercase()), (true, "PDF".into())]
                 {
-                    let mut button = egui::Button::new(label).min_size(egui::vec2(72.0, 28.0));
-                    if self.as_pdf == as_pdf {
-                        button = button.fill(colors::ACCENT);
-                    }
-                    if ui.add(button).clicked() {
+                    if choice_button(ui, self.as_pdf == as_pdf, &label, 72.0) {
                         self.as_pdf = as_pdf;
                         self.exported = None;
                     }
                 }
             });
-            ui.add_space(8.0);
         }
 
-        let is_picture = picture.is_some();
+        section(ui, "Level");
+        ui.spacing_mut().item_spacing.y = 2.0;
         for (choice, title, detail) in [
-            (Choice::Off, "No compression", "Export as it is"),
+            (Choice::Off, "None", "Save as it is"),
             (Choice::Original, "Lossless", "Same quality, tidier file"),
             (
                 Choice::Balanced,
@@ -390,171 +385,146 @@ impl CompressPanel {
                 Choice::Maximum,
                 "Smallest",
                 if is_picture {
-                    "Lower quality, smallest file"
+                    "Lower quality"
                 } else {
                     "Lower quality, about 72 DPI"
                 },
             ),
         ] {
-            if preset_card(ui, self.choice == choice, title, detail) {
+            if option_row(ui, self.choice == choice, title, detail) {
                 self.select(choice);
             }
         }
+        ui.spacing_mut().item_spacing.y = 6.0;
 
         if self.enabled() {
             self.show_settings(ui, is_picture);
-            ui.add_space(14.0);
+            ui.add_space(16.0);
             self.show_result(ui);
         }
     }
 
     fn show_settings(&mut self, ui: &mut Ui, is_picture: bool) {
-        if matches!(self.choice, Choice::Balanced | Choice::Maximum) {
-            section(ui, "IMAGE QUALITY");
+        let lossy = matches!(self.choice, Choice::Balanced | Choice::Maximum);
+        if lossy {
+            section(ui, "Image quality");
             ui.spacing_mut().slider_width = ui.available_width() - 56.0;
             ui.add(egui::Slider::new(&mut self.quality, 1..=100).suffix("%"));
         }
 
         // Resolution limits apply to pictures placed inside a PDF.
-        if !is_picture && matches!(self.choice, Choice::Balanced | Choice::Maximum) {
-            section(ui, "MAXIMUM RESOLUTION");
-            ui.columns(3, |columns| {
-                for (column, dpi) in columns.iter_mut().zip([72, 150, 300]) {
-                    let size = egui::vec2(column.available_width(), 28.0);
-                    let selected = self.dpi == dpi;
-                    let mut button = egui::Button::new(format!("{} DPI", dpi)).min_size(size);
-                    if selected {
-                        button = button.fill(colors::ACCENT);
-                    }
-                    if column.add(button).clicked() {
+        if lossy && !is_picture {
+            section(ui, "Maximum resolution");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let width = (ui.available_width() - 8.0) / 3.0;
+                for dpi in [72, 150, 300] {
+                    if choice_button(ui, self.dpi == dpi, &format!("{} DPI", dpi), width) {
                         self.dpi = dpi;
                     }
                 }
             });
         }
 
-        section(ui, "OPTIONS");
+        section(ui, "Options");
         ui.checkbox(&mut self.grayscale, "Grayscale");
         ui.checkbox(&mut self.strip_metadata, "Remove metadata");
     }
 
     fn show_result(&mut self, ui: &mut Ui) {
-        egui::Frame::none()
-            .fill(colors::SURFACE_ELEVATED)
-            .stroke(egui::Stroke::new(1.0_f32, colors::BORDER_SUBTLE))
-            .inner_margin(egui::Margin::same(12.0))
-            .rounding(8.0)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if self.exporting || self.estimating {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(if self.exporting {
-                            "Exporting..."
-                        } else {
-                            "Estimating size..."
-                        });
-                    });
-                    return;
-                }
-                let (title, sizes) = match (&self.exported, &self.estimate) {
-                    (Some(sizes), _) => ("Exported", sizes),
-                    (None, Some(Ok(sizes))) => ("Estimated size", sizes),
-                    (None, Some(Err(e))) => {
-                        ui.colored_label(colors::DESTRUCTIVE, e);
-                        return;
-                    }
-                    (None, None) => return,
-                };
-                ui.label(
-                    RichText::new(title)
-                        .size(11.0)
-                        .color(colors::TEXT_SECONDARY),
-                );
-                ui.label(
-                    RichText::new(format_size(sizes.after))
-                        .size(22.0)
-                        .strong()
-                        .color(colors::TEXT_PRIMARY),
-                );
-                let percent = sizes.percent();
-                let (text, color) = if percent >= 1.0 {
-                    (
-                        format!("{:.0}% smaller than {}", percent, format_size(sizes.before)),
-                        colors::BADGE_IMG_TXT,
-                    )
+        ui.separator();
+        ui.add_space(6.0);
+        if self.exporting || self.estimating {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if self.exporting {
+                    "Saving…"
                 } else {
-                    (
-                        "Already optimized at this setting".to_string(),
-                        colors::BADGE_ROT_TXT,
-                    )
-                };
-                ui.label(RichText::new(text).size(12.0).color(color));
+                    "Estimating size…"
+                });
             });
+            return;
+        }
+        let (title, sizes) = match (&self.exported, &self.estimate) {
+            (Some(sizes), _) => ("Saved size", sizes),
+            (None, Some(Ok(sizes))) => ("Estimated size", sizes),
+            (None, Some(Err(e))) => {
+                ui.colored_label(colors::ERROR, e);
+                return;
+            }
+            (None, None) => return,
+        };
+        ui.label(
+            RichText::new(title)
+                .size(12.5)
+                .color(colors::TEXT_SECONDARY),
+        );
+        ui.label(
+            RichText::new(format_size(sizes.after))
+                .font(theme::semibold(22.0))
+                .color(colors::TEXT),
+        );
+        let percent = sizes.percent();
+        let text = if percent >= 1.0 {
+            format!("{:.0}% smaller than {}", percent, format_size(sizes.before))
+        } else {
+            "No smaller at this level".to_string()
+        };
+        ui.label(RichText::new(text).size(12.5).color(colors::TEXT_SECONDARY));
     }
-}
-
-/// The app theme hides inactive widget backgrounds, which makes checkboxes and
-/// slider rails invisible, so this panel restores them.
-fn style_controls(ui: &mut Ui) {
-    let visuals = ui.visuals_mut();
-    visuals.slider_trailing_fill = true;
-    let inactive = &mut visuals.widgets.inactive;
-    inactive.bg_fill = colors::SURFACE_ACTIVE;
-    inactive.weak_bg_fill = colors::SURFACE_ELEVATED;
-    inactive.bg_stroke = egui::Stroke::new(1.0_f32, colors::BORDER_CARD_HOVER);
-    ui.spacing_mut().item_spacing.y = 6.0;
 }
 
 fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(12.0);
+    ui.add_space(14.0);
     ui.label(
         RichText::new(title)
-            .size(10.5)
-            .strong()
-            .color(colors::TEXT_SECONDARY),
+            .font(theme::semibold(13.0))
+            .color(colors::TEXT),
     );
 }
 
-/// A full-width selectable row with a radio dot, title and description.
-fn preset_card(ui: &mut Ui, selected: bool, title: &str, detail: &str) -> bool {
-    let size = egui::vec2(ui.available_width(), 46.0);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let (fill, border) = if selected {
-        (colors::SURFACE_CARD_SELECTED, colors::ACCENT)
-    } else if response.hovered() {
-        (colors::SURFACE_HOVER, colors::BORDER_CARD_HOVER)
-    } else {
-        (colors::SURFACE_ELEVATED, colors::BORDER_SUBTLE)
-    };
-    let painter = ui.painter();
-    painter.rect(rect, 6.0, fill, egui::Stroke::new(1.0_f32, border));
-
-    let dot = egui::pos2(rect.left() + 18.0, rect.center().y);
-    let ring = if selected {
-        colors::ACCENT
-    } else {
-        colors::TEXT_MUTED
-    };
-    painter.circle_stroke(dot, 7.0, egui::Stroke::new(1.5_f32, ring));
+/// One segment of a small set of exclusive buttons.
+fn choice_button(ui: &mut Ui, selected: bool, label: &str, width: f32) -> bool {
+    let mut text = RichText::new(label);
     if selected {
-        painter.circle_filled(dot, 3.5, colors::ACCENT);
+        text = text.color(colors::ON_ACCENT);
+    }
+    let mut button = egui::Button::new(text).min_size(egui::vec2(width, 30.0));
+    if selected {
+        button = button.fill(colors::ACCENT).stroke(egui::Stroke::NONE);
+    }
+    ui.add(button).clicked()
+}
+
+/// A radio button with a description, clickable across its whole width.
+fn option_row(ui: &mut Ui, selected: bool, title: &str, detail: &str) -> bool {
+    let size = egui::vec2(ui.available_width(), 44.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let painter = ui.painter();
+    if response.hovered() {
+        painter.rect_filled(rect, 4.0, colors::PRESSED);
+    }
+
+    let dot = egui::pos2(rect.left() + 14.0, rect.center().y - 8.0);
+    if selected {
+        painter.circle_filled(dot, 8.0, colors::ACCENT);
+        painter.circle_filled(dot, 3.5, colors::ON_ACCENT);
+    } else {
+        painter.circle_stroke(dot, 7.5, egui::Stroke::new(1.0_f32, colors::TEXT_TERTIARY));
     }
     for (offset, text, font_size, color) in [
-        (-8.0, title, 13.0, colors::TEXT_PRIMARY),
-        (9.0, detail, 11.0, colors::TEXT_SECONDARY),
+        (-8.0, title, 13.5, colors::TEXT),
+        (10.0, detail, 12.0, colors::TEXT_TERTIARY),
     ] {
         painter.text(
-            egui::pos2(rect.left() + 34.0, rect.center().y + offset),
+            egui::pos2(rect.left() + 32.0, rect.center().y + offset),
             egui::Align2::LEFT_CENTER,
             text,
             egui::FontId::proportional(font_size),
             color,
         );
     }
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    response.clicked()
 }
 
 /// A private folder for one estimate, inside the session's cache directory.

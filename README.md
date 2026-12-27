@@ -128,20 +128,13 @@ morph-ui.exe
 # Open directly with one or more documents
 morph-ui.exe document.pdf
 ```
-- **Workspace Top Shelf**:
-  - Live category pills showing document name, format badge, and page count.
-  - **Click to Jump**: Clicking any file chip selects that document's first page in the main viewer.
-  - **Quick Removal**: Click `✕` to unload all pages of a specific document.
-  - **`Files (N) ▾` Dropdown**: Vertical popup listing all loaded documents with page summaries for fast navigation.
-  - **Horizontal Navigation**: Scroll file chips horizontally using the mouse wheel, click-and-drag, or `[‹]` / `[›]` chevron arrow buttons.
-- **Smart Insertion Points**: Choose where newly added documents are placed:
-  - `⏮ At Start`: Inserts files before Page 1.
-  - `⏺ Middle`: Inserts files immediately after the currently selected page.
-  - `⏭ At End`: Appends files to the end of the document.
-- **Zero-Latency GPU Rotation**: Rotate individual pages ($90^\circ, 180^\circ, 270^\circ$) or entire documents with 60 FPS GPU vertex rotation.
-- **Full History**: Complete Undo / Redo history state stack.
-- **Compress on Export**: Open **Compress** in the header for presets, quality and DPI controls, and a size estimate.
-- **Atomic PDF Export**: Lossless structural merge with collision protection.
+- **Tabs**: Each opened document has its own tab. Middle-click or `✕` closes it.
+- **Pages sidebar** (`Ctrl+B`): Click a page to view it, drag to reorder, right-click to rotate, duplicate, move or delete.
+- **Add pages**: Add PDFs or pictures to the open document, at the end, after the current page or at the start (set under `⋯`).
+- **Rotation**: Rotate single pages or the whole document.
+- **Undo / Redo**: `Ctrl+Z` / `Ctrl+Y`.
+- **Compress**: Choose a level and see the estimated size before saving.
+- **Save** (`Ctrl+S`): A single picture saves in its own format (or as PDF); anything else saves as a PDF. The original is left untouched.
 
 ---
 
@@ -149,7 +142,6 @@ morph-ui.exe document.pdf
 
 | Feature | Description | Target |
 | :--- | :--- | :--- |
-| **Visual Drag-and-Drop Reordering** | Drag page thumbnail cards directly within the side rail to drop them into a new sequence visually. | Phase 5.1 |
 | **Selective Page Export / Split** | Choose specific page ranges to export (e.g. `1-5, 8, 12-15`) or split into separate PDFs per source file. | Phase 5.2 |
 | **Spreadsheets & Presentations Bridge** | Convert Excel (`.xlsx`, `.csv`) and PowerPoint (`.pptx`) documents to PDF offline. | Phase 8 |
 | **Media Transcoding Bridge** | Local video and audio format conversion (MP4, MKV, WebM, MP3, WAV, AAC) via an embedded FFmpeg bridge. | Phase 8 |

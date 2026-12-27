@@ -1,6 +1,5 @@
 use crate::state::PageItem;
-use crate::theme::colors;
-use crate::theme::elevation;
+use crate::theme::{self, colors};
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -67,8 +66,7 @@ pub fn render_canvas(
     let target_width = target_height * aspect;
 
     // Dark canvas background
-    ui.painter()
-        .rect_filled(ui.max_rect(), 0.0, colors::CANVAS_WORKSPACE);
+    ui.painter().rect_filled(ui.max_rect(), 0.0, colors::CANVAS);
 
     let canvas_bounds = ui.max_rect();
     let is_zoomed_h = target_width > (canvas_bounds.width() - 20.0);
@@ -105,17 +103,11 @@ pub fn render_canvas(
                     );
 
                     // 1. Acrobat-grade realistic drop shadow behind sheet
-                    let shadow = elevation::shadow_document();
+                    let shadow = theme::page_shadow();
                     ui.painter().add(shadow.as_shape(sheet_rect, 2.0));
 
                     // 2. White document sheet background
-                    ui.painter()
-                        .rect_filled(sheet_rect, 2.0, colors::DOCUMENT_SHEET);
-                    ui.painter().rect_stroke(
-                        sheet_rect,
-                        2.0,
-                        Stroke::new(1.0_f32, colors::BORDER_SUBTLE),
-                    );
+                    ui.painter().rect_filled(sheet_rect, 2.0, colors::PAPER);
 
                     // 3. Render page content smoothly on GPU with zero flickering
                     let rad = visual_rotation.to_radians();
