@@ -10,7 +10,7 @@ Write-Host " Building Morph Windows Installer (.msi) " -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 
 # 1. Ensure Cargo release binaries are up-to-date
-Write-Host "`n[1/3] Building release binaries via Cargo..." -ForegroundColor Yellow
+Write-Host "`n[1/4] Building release binaries via Cargo..." -ForegroundColor Yellow
 Push-Location $rootDir
 try {
     # Release file locks if a previous process is still lingering
@@ -41,10 +41,10 @@ if (-not (Test-Path $wixExe)) {
         throw "wix.exe not found! Please run: dotnet tool install --global wix --version 4.0.6"
     }
 }
-Write-Host "[2/3] Using WiX tool: $wixExe" -ForegroundColor Yellow
+Write-Host "[2/4] Using WiX tool: $wixExe" -ForegroundColor Yellow
 
 # 3. Compile MSI package
-$outMsi = Join-Path $rootDir "dist\Morph-v0.1.0-windows-x64.msi"
+$outMsi = Join-Path $rootDir "dist\Morph-v0.1.1-windows-x64.msi"
 $wxsFile = Join-Path $scriptDir "morph.wxs"
 
 Write-Host "[3/4] Compiling WiX MSI package to $outMsi..." -ForegroundColor Yellow
@@ -57,7 +57,7 @@ try {
 }
 
 # 4. Compile EXE Bootstrapper with embedded Morph Logo Icon
-$outExe = Join-Path $rootDir "dist\MorphSetup-v0.1.0-windows-x64.exe"
+$outExe = Join-Path $rootDir "dist\MorphSetup-v0.1.1-windows-x64.exe"
 $bundleFile = Join-Path $scriptDir "bundle.wxs"
 
 Write-Host "[4/4] Compiling WiX Bootstrapper EXE (with embedded logo) to $outExe..." -ForegroundColor Yellow
@@ -68,6 +68,17 @@ try {
 } finally {
     Pop-Location
 }
+
+# 5. Portable ZIP
+$outZip = Join-Path $rootDir "dist\Morph-v0.1.1-windows-x64.zip"
+$stage = Join-Path $rootDir "target\portable"
+Write-Host "Packaging portable ZIP to $outZip..." -ForegroundColor Yellow
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force "$stage\assets" | Out-Null
+Copy-Item "$rootDir\target\release\morph.exe", "$rootDir\target\release\morph-ui.exe", "$rootDir\LICENSE" $stage
+Copy-Item "$scriptDir\portable\*" $stage
+Copy-Item "$rootDir\assets\logo.ico", "$rootDir\assets\logo_fluent.png" "$stage\assets"
+Compress-Archive -Path "$stage\*" -DestinationPath $outZip -Force
 
 # Verification and Checksum
 $msiItem = Get-Item $outMsi
@@ -84,4 +95,6 @@ Write-Host " 1. MSI Installer: $outMsi ($msiMb MB)" -ForegroundColor White
 Write-Host "    SHA-256:       $msiSha" -ForegroundColor Gray
 Write-Host " 2. Setup EXE:     $outExe ($exeMb MB) [With Logo Icon]" -ForegroundColor White
 Write-Host "    SHA-256:       $exeSha" -ForegroundColor Gray
+Write-Host " 3. Portable ZIP:  $outZip" -ForegroundColor White
+Write-Host "    SHA-256:       $((Get-FileHash -Path $outZip -Algorithm SHA256).Hash)" -ForegroundColor Gray
 Write-Host "========================================================" -ForegroundColor Green

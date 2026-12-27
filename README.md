@@ -60,9 +60,9 @@ morph pdf rotate document.pdf --pages 1,3 --degrees 90
 
 Download the latest version for Windows from **[GitHub Releases](https://github.com/Vivektheprogrammer/Morph/releases/latest)**:
 
-* **Windows Installer (Recommended)**: [`MorphSetup-v0.1.0-windows-x64.exe`](https://github.com/Vivektheprogrammer/Morph/releases/latest/download/MorphSetup-v0.1.0-windows-x64.exe)
+* **Windows Installer (Recommended)**: [`MorphSetup-v0.1.1-windows-x64.exe`](https://github.com/Vivektheprogrammer/Morph/releases/latest/download/MorphSetup-v0.1.1-windows-x64.exe)
   * Sets up File Explorer context menus, Desktop & Start Menu shortcuts, and adds `morph` to your user `PATH`.
-* **Portable Archive**: [`Morph-v0.1.0-windows-x64.zip`](https://github.com/Vivektheprogrammer/Morph/releases/latest/download/Morph-v0.1.0-windows-x64.zip)
+* **Portable Archive**: [`Morph-v0.1.1-windows-x64.zip`](https://github.com/Vivektheprogrammer/Morph/releases/latest/download/Morph-v0.1.1-windows-x64.zip)
   * Portable zero-install zip with `install.cmd` / `uninstall.cmd` helper scripts.
 
 > [!NOTE]

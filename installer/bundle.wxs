@@ -2,7 +2,7 @@
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal">
   <Bundle Name="Morph"
           Manufacturer="Morph Open Source"
-          Version="0.1.0"
+          Version="0.1.1"
           UpgradeCode="B98F8425-46D9-4FE7-9F9C-B3061C8B4999"
           IconSourceFile="..\assets\logo.ico">
 
@@ -15,7 +15,7 @@
     </BootstrapperApplication>
 
     <Chain>
-      <MsiPackage SourceFile="..\dist\Morph-v0.1.0-windows-x64.msi" />
+      <MsiPackage SourceFile="..\dist\Morph-v0.1.1-windows-x64.msi" />
     </Chain>
   </Bundle>
 </Wix>

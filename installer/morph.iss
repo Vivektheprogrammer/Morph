@@ -1,8 +1,8 @@
 ; Inno Setup Script for Morph
-; Builds standalone single-file Windows installer: MorphSetup-v0.1.0-windows-x64.exe
+; Builds standalone single-file Windows installer: MorphSetup-v0.1.1-windows-x64.exe
 
 #define MyAppName "Morph"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "Morph Open Source"
 #define MyAppURL "https://github.com/Morph"
 #define MyAppExeName "morph-ui.exe"
@@ -22,7 +22,7 @@ AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=MorphSetup-v0.1.0-windows-x64
+OutputBaseFilename=MorphSetup-v0.1.1-windows-x64
 SetupIconFile=..\assets\logo.ico
 UninstallDisplayIcon={app}\assets\logo.ico
 Compression=lzma2/ultra64
