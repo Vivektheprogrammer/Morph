@@ -110,7 +110,7 @@ The compression pipeline in `morph-core` is engineered with a multi-layered arch
      - **Email / Balanced**: ~150 DPI clamp with ~75% DCT/JPEG quality.
      - **Screen / Web**: ~96 DPI clamp with ~65% DCT/JPEG quality.
      - **Maximum Reduction**: ~72 DPI clamp with optional 8-bit grayscale conversion for scanned documents.
-   - Re-encodes raw, uncompressed, or bloated bitmap streams into optimized JPEG or WebP streams.
+   - Re-encodes raw, uncompressed, or bloated bitmap streams into optimized JPEG streams (PDF has no WebP filter).
 
 3. **Target File Size Solver (Bisection Optimization)**:
    - When a user or agent specifies a strict file size ceiling (e.g. `--target-size 2MB` or UI target box):

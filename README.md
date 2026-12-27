@@ -18,6 +18,7 @@
 
 - **Instant Context Menu Conversions**: Convert raster images (`PNG`, `JPEG`, `WebP`, `BMP`, `TIFF`), documents (`DOCX` to `PDF`), and multi-image batches directly from the Windows File Explorer right-click menu.
 - **Interactive Multi-Document Editor (`morph-ui.exe`)**: Open, combine, and arrange multiple PDFs and image files into a single unified workspace with smart insertion controls (`⏮ At Start`, `⏺ Middle`, `⏭ At End`).
+- **Compression**: Shrink PDFs, JPEGs, PNGs and WebPs from the right-click menu, the CLI or the editor, with presets or a target size.
 - **Lossless Structural PDF Engine**: Merge, split, reorder, rotate ($90^\circ, 180^\circ, 270^\circ$), and delete pages while preserving vector graphics, fonts, metadata, and selectable text without lossy rasterization.
 - **Ultra-Fast & Asynchronous**: Dedicated background worker threads render thumbnails asynchronously in parallel without blocking the UI event loop.
 - **Zero-Latency GPU Rotation**: 60 FPS GPU-accelerated vertex rotation with a 4-tier texture resolution pipeline ensures thumbnails and document previews never flicker or go blank when rotated.
@@ -90,7 +91,27 @@ morph merge page1.pdf page2.jpg page3.png --output combined.pdf
 morph pdf rotate input.pdf --pages 1,3 --degrees 90
 ```
 
-### 2. Context Menu Registration
+### 2. Compression
+```powershell
+# Lossless cleanup (default): pixels are never changed
+morph compress report.pdf
+
+# Presets: lossless, email (150 DPI), web (96 DPI), max (72 DPI, no metadata)
+morph compress report.pdf photo.jpg --preset email
+
+# Get strictly under a size limit
+morph compress scan.pdf --target-size 2MB
+
+# Black and white for scanned text
+morph compress scan.pdf --monochrome
+```
+Results are saved as `name_compressed.ext`; the original is kept. Sizes are 1024-based (`1KB` = 1024 bytes).
+
+- Downsampling and grayscale apply to images inside a PDF. Vector text and graphics are left as they are.
+- Encrypted PDFs, and animated WebP files, are not supported.
+- Compressing a signed PDF invalidates the signature in the copy.
+
+### 3. Context Menu Registration
 ```powershell
 # Register Morph into Windows File Explorer context menu (per-user, no admin needed)
 morph register
@@ -99,7 +120,7 @@ morph register
 morph unregister
 ```
 
-### 3. Interactive Desktop Editor (`morph-ui.exe`)
+### 4. Interactive Desktop Editor (`morph-ui.exe`)
 ```powershell
 # Launch empty editor
 morph-ui.exe
@@ -119,6 +140,7 @@ morph-ui.exe document.pdf
   - `⏭ At End`: Appends files to the end of the document.
 - **Zero-Latency GPU Rotation**: Rotate individual pages ($90^\circ, 180^\circ, 270^\circ$) or entire documents with 60 FPS GPU vertex rotation.
 - **Full History**: Complete Undo / Redo history state stack.
+- **Compress on Export**: Open **Compress** in the header for presets, quality and DPI controls, and a size estimate.
 - **Atomic PDF Export**: Lossless structural merge with collision protection.
 
 ---
@@ -127,13 +149,7 @@ morph-ui.exe document.pdf
 
 | Feature | Description | Target |
 | :--- | :--- | :--- |
-| **PDF Stream & Object Deduplication** | Lossless Flate/Deflate stream recompression, unreferenced object pruning, metadata stripping, and cross-reference stream packing (PDF 1.5+). | Phase 6 |
-| **Raster Downsampling & Modern Re-encoding** | Inspect embedded PDF images and downsample to 150 DPI (Email) or 72 DPI (Web) with modern JPEG/WebP encoding. | Phase 6 |
-| **Target File Size Solver (`--target-size`)** | Automated bisection search algorithm calibrating compression quality and DPI to fit strictly under user limits (e.g. `2MB` for portal uploads). | Phase 6 |
-| **GUI Export Size Estimator & Preset Drawer** | Real-time pre-export file size prediction, quick preset buttons (*Lossless*, *Email 150 DPI*, *Smallest Size*), and sliders in the Morph Editor. | Phase 6 |
-| **Context Menu "Compress / Shrink File"** | Direct right-click Explorer action to compress single or multiple PDFs/images with native toast feedback showing space saved. | Phase 6 |
 | **Visual Drag-and-Drop Reordering** | Drag page thumbnail cards directly within the side rail to drop them into a new sequence visually. | Phase 5.1 |
-| **External File Drag-and-Drop** | Drag PDF and image files directly from Windows File Explorer and drop them into the Morph Editor window. | Phase 5.1 |
 | **Selective Page Export / Split** | Choose specific page ranges to export (e.g. `1-5, 8, 12-15`) or split into separate PDFs per source file. | Phase 5.2 |
 | **Spreadsheets & Presentations Bridge** | Convert Excel (`.xlsx`, `.csv`) and PowerPoint (`.pptx`) documents to PDF offline. | Phase 8 |
 | **Media Transcoding Bridge** | Local video and audio format conversion (MP4, MKV, WebM, MP3, WAV, AAC) via an embedded FFmpeg bridge. | Phase 8 |

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod compress;
 mod windows;
 
 use morph_core::engines::image::ImageEngine;
@@ -70,6 +71,7 @@ fn print_help() {
 USAGE:
     morph convert <files...> --to <format> [options]
     morph merge <files...> [--output <path>] [options]
+    morph compress <files...> [--preset <lossless|email|web|max>] [options]
     morph pdf rotate <file> --degrees <90|180|270> [--pages <1,2,...>]
     morph pdf delete <file> --pages <1,2,...>
     morph edit <file>
@@ -84,6 +86,17 @@ OPTIONS:
     --overwrite            Overwrite destination if it already exists
     --no-notify            Suppress native Windows toast notifications
 
+COMPRESS OPTIONS (PDF, JPEG, PNG, WebP; default preset: lossless):
+    --target-size <size>   Get strictly under a size such as 2MB or 500KB
+    --quality <1-100>      JPEG/WebP quality, overriding the preset
+    --dpi <number>         Downsample PDF images above this resolution
+    --grayscale            Convert images to grayscale
+    --monochrome           Black and white, for scanned text (PDF and PNG)
+    --strip-metadata       Remove author, camera, location and similar data
+    --max-width <px>       Limit image width
+    --max-height <px>      Limit image height
+    --scale <0-1>          Resize images by a factor
+
 EXAMPLES:
     morph convert document.png --to pdf
     morph convert page1.png page2.jpg page3.webp --to pdf
@@ -91,6 +104,8 @@ EXAMPLES:
     morph convert photo.png --to jpg --quality 90
     morph merge page1.png page2.jpg page3.png --output combined.pdf
     morph pdf rotate scan.pdf --degrees 90
+    morph compress report.pdf --preset email
+    morph compress scan.pdf --target-size 2MB
     morph register
 "#,
         morph_core::version()
@@ -115,6 +130,7 @@ fn main() {
 
     match args[1].as_str() {
         "convert" => handle_convert(&args[2..]),
+        "compress" => compress::handle(&args[2..]),
         "merge" => handle_merge(&args[2..]),
         "pdf" => handle_pdf(&args[2..]),
         "edit" => handle_edit(&args[2..]),

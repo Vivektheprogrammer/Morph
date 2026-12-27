@@ -24,6 +24,7 @@ use std::sync::mpsc;
 use theme::colors;
 use views::bottom_bar::render_bottom_bar;
 use views::canvas::render_canvas;
+use views::compress_panel::CompressPanel;
 use views::document_tabs::render_document_tabs;
 use views::empty_state::render_empty_state;
 use views::header::render_header;
@@ -60,6 +61,7 @@ struct MorphApp {
     central_panel_rect: egui::Rect,
     insert_position: InsertPosition,
     toasts: ToastManager,
+    compression: CompressPanel,
 }
 
 impl MorphApp {
@@ -92,6 +94,7 @@ impl MorphApp {
             insert_position: InsertPosition::End,
             toasts: ToastManager::default(),
             sidebar_collapsed: false,
+            compression: CompressPanel::default(),
         };
 
         if !initial_files.is_empty() {
@@ -587,33 +590,51 @@ impl MorphApp {
         }
     }
 
-    fn export_result(&mut self, now: f64) {
-        let (first_file, page_specs) = {
-            let doc = match self.active_document() {
-                Some(d) => d,
-                None => {
-                    self.notify("Cannot export: No active document", true, now);
-                    return;
-                }
-            };
+    /// The active document's pages in their current order and rotation.
+    fn page_specs(&self) -> Vec<PageSpec> {
+        self.active_document()
+            .map(|doc| {
+                doc.pages
+                    .iter()
+                    .map(|p| PageSpec {
+                        source_path: p.source_file.clone(),
+                        page_number: p.original_page_num,
+                        is_image: p.is_image,
+                        rotation: p.rotation_degrees,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 
-            if doc.pages.is_empty() {
+    fn announce_export(&mut self, out: &Path, now: f64) {
+        let fname = out
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("output.pdf");
+        self.notify(format!("Exported successfully to '{}'", fname), false, now);
+        morph_core::notify::send_notification(
+            "Morph - Export Complete",
+            &format!("Saved {}", fname),
+        );
+    }
+
+    fn export_result(&mut self, ctx: &egui::Context, now: f64) {
+        if self.compression.exporting() {
+            return;
+        }
+        let first_file = match self.active_document() {
+            Some(doc) if !doc.pages.is_empty() => doc.file_path.clone(),
+            Some(_) => {
                 self.notify("Cannot export: Active document has no pages", true, now);
                 return;
             }
-
-            let specs: Vec<PageSpec> = doc
-                .pages
-                .iter()
-                .map(|p| PageSpec {
-                    source_path: p.source_file.clone(),
-                    page_number: p.original_page_num,
-                    is_image: p.is_image,
-                    rotation: p.rotation_degrees,
-                })
-                .collect();
-            (doc.file_path.clone(), specs)
+            None => {
+                self.notify("Cannot export: No active document", true, now);
+                return;
+            }
         };
+        let page_specs = self.page_specs();
 
         let default_name = first_file
             .file_stem()
@@ -634,6 +655,12 @@ impl MorphApp {
             None => return,
         };
 
+        if self.compression.enabled() {
+            self.notify("Exporting and compressing...", false, now);
+            self.compression.start_export(page_specs, target_path, ctx);
+            return;
+        }
+
         let output_options = OutputOptions {
             overwrite: true,
             custom_output_dir: target_path.parent().map(|p| p.to_path_buf()),
@@ -644,18 +671,7 @@ impl MorphApp {
         };
 
         match PdfEngine::assemble_document(&page_specs, &output_options) {
-            Ok(out) => {
-                let fname = out
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("output.pdf");
-                self.notify(format!("Exported successfully to '{}'", fname), false, now);
-
-                morph_core::notify::send_notification(
-                    "Morph - Export Complete",
-                    &format!("Saved {}", fname),
-                );
-            }
+            Ok(out) => self.announce_export(&out, now),
             Err(e) => {
                 self.notify(format!("Export failed: {}", e), true, now);
             }
@@ -874,7 +890,7 @@ impl eframe::App for MorphApp {
 
         // Export PDF: Ctrl+S
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) {
-            self.export_result(now);
+            self.export_result(ctx, now);
         }
 
         // Delete selected page
@@ -982,8 +998,12 @@ impl eframe::App for MorphApp {
                     can_undo,
                     can_redo,
                     active_pages_count,
+                    self.compression.open,
                 );
 
+                if header_act.toggle_compression {
+                    self.compression.open = !self.compression.open;
+                }
                 if header_act.undo {
                     self.undo(now);
                 }
@@ -991,7 +1011,7 @@ impl eframe::App for MorphApp {
                     self.redo(now);
                 }
                 if header_act.export {
-                    self.export_result(now);
+                    self.export_result(ctx, now);
                 }
 
                 // B. Document Tabs (rendered when documents exist)
@@ -1102,6 +1122,21 @@ impl eframe::App for MorphApp {
                 self.is_loading_files,
             );
         });
+
+        // Compression panel and its background jobs
+        match self.compression.poll() {
+            Some(Ok(path)) => self.announce_export(&path, now),
+            Some(Err(e)) => self.notify(format!("Export failed: {}", e), true, now),
+            None => {}
+        }
+        if self.compression.open && !self.documents.is_empty() {
+            let specs = self.page_specs();
+            self.compression.update_estimate(&specs, ctx);
+            egui::SidePanel::right("compression_panel")
+                .exact_width(250.0)
+                .resizable(false)
+                .show(ctx, |ui| self.compression.show(ui));
+        }
 
         // 3. CENTRAL WORKSPACE AREA & SIDEBAR
         if self.documents.is_empty() {

@@ -7,6 +7,7 @@ pub struct HeaderAction {
     pub undo: bool,
     pub redo: bool,
     pub export: bool,
+    pub toggle_compression: bool,
 }
 
 pub fn render_header(
@@ -16,11 +17,13 @@ pub fn render_header(
     can_undo: bool,
     can_redo: bool,
     pages_count: usize,
+    compression_open: bool,
 ) -> HeaderAction {
     let mut action = HeaderAction {
         undo: false,
         redo: false,
         export: false,
+        toggle_compression: false,
     };
 
     Frame::none()
@@ -47,6 +50,14 @@ pub fn render_header(
                 }
 
                 if pages_count > 0 {
+                    ui.add_space(8.0);
+                    if ui
+                        .selectable_label(compression_open, "Compress")
+                        .on_hover_text("Compression & size optimization")
+                        .clicked()
+                    {
+                        action.toggle_compression = true;
+                    }
                     ui.add_space(8.0);
                     let count_text = if pages_count == 1 {
                         "1 page".to_string()

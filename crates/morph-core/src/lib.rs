@@ -8,6 +8,10 @@ pub mod output;
 pub mod registry;
 
 pub use detection::{detect_format_from_bytes, detect_format_from_path};
+pub use engines::compress::{
+    format_size, parse_size, CompressEngine, CompressOptions, CompressReport, Preset,
+    COMPRESSIBLE_EXTENSIONS,
+};
 pub use engines::document::DocumentEngine;
 pub use engines::image::ImageEngine;
 pub use engines::pdf::{PageSpec, PdfEngine};

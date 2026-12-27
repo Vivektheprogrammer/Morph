@@ -78,6 +78,10 @@ impl ContextMenuManager {
                 cmd_webp.set_value("", &format!(r#""{}" convert "%1" --to webp"#, exe_str))?;
             }
 
+            if ext != ".bmp" && ext != ".tiff" {
+                Self::add_compress_menu(&morph_key, exe_str)?;
+            }
+
             // Submenu: Open in Morph Editor
             let (edit_key, _) = morph_key.create_subkey(r"shell\OpenEditor")?;
             edit_key.set_value("MUIVerb", &"Open in Morph Editor...")?;
@@ -122,6 +126,8 @@ impl ContextMenuManager {
             let (cmd_merge, _) = merge_key.create_subkey("command")?;
             cmd_merge.set_value("", &format!(r#""{}" convert "%1" --to pdf"#, exe_str))?;
 
+            Self::add_compress_menu(&morph_pdf_key, exe_str)?;
+
             // Submenu: Edit Pages...
             let (edit_key, _) = morph_pdf_key.create_subkey(r"shell\EditPages")?;
             edit_key.set_value("MUIVerb", &"Edit PDF Pages...")?;
@@ -141,6 +147,31 @@ impl ContextMenuManager {
         }
 
         Self::refresh_shell();
+        Ok(())
+    }
+
+    /// Adds the cascading "Compress / Shrink Size" menu below `parent`.
+    fn add_compress_menu(parent: &RegKey, exe_str: &str) -> std::io::Result<()> {
+        let (menu, _) = parent.create_subkey(r"shell\Compress")?;
+        menu.set_value("MUIVerb", &"Compress / Shrink Size")?;
+        menu.set_value("SubCommands", &"")?;
+        menu.set_value("MultiSelectModel", &"Player")?;
+
+        // Key names set the order Explorer lists them in.
+        for (key, label, preset) in [
+            ("1Email", "Compress for Email (Balanced)", "email"),
+            ("2Max", "Compress (Maximum Size Reduction)", "max"),
+            ("3Lossless", "Lossless Clean", "lossless"),
+        ] {
+            let (verb, _) = menu.create_subkey(format!(r"shell\{}", key))?;
+            verb.set_value("MUIVerb", &label)?;
+            verb.set_value("MultiSelectModel", &"Player")?;
+            let (command, _) = verb.create_subkey("command")?;
+            command.set_value(
+                "",
+                &format!(r#""{}" compress "%1" --preset {}"#, exe_str, preset),
+            )?;
+        }
         Ok(())
     }
 
