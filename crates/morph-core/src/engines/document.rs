@@ -1,8 +1,25 @@
 use crate::error::{MorphError, Result};
 use crate::output::{OutputManager, OutputOptions};
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[cfg(windows)]
+use std::io::{BufRead, BufReader, Read};
+#[cfg(windows)]
+use std::process::Stdio;
+#[cfg(windows)]
+use std::sync::{Arc, Mutex};
+#[cfg(windows)]
+use std::thread;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+const MSWORD_TIMEOUT: Duration = Duration::from_secs(90);
+
+#[cfg(windows)]
+const WORD_PID_PREFIX: &str = "MORPH_WORD_PID=";
 
 pub struct DocumentEngine;
 
@@ -123,56 +140,183 @@ impl DocumentEngine {
     }
 
     #[cfg(windows)]
+    fn stage_clean_input_copy(input_path: &Path) -> Result<(tempfile::TempDir, PathBuf)> {
+        let dir = tempfile::Builder::new().prefix(".morph-doc-").tempdir()?;
+        let ext = input_path
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty())
+            .unwrap_or("docx");
+        let clean_path = dir.path().join(format!("input.{}", ext));
+
+        // Stream only the primary data stream (:$DATA). Unlike fs::copy / CopyFileExW,
+        // this does not carry over NTFS alternate data streams such as Zone.Identifier
+        // (Mark of the Web), which can trigger Protected View prompts in hidden Word.
+        let mut src = File::open(input_path)?;
+        let mut dst = File::create(&clean_path)?;
+        io::copy(&mut src, &mut dst)?;
+        drop(dst);
+
+        Ok((dir, clean_path))
+    }
+
+    #[cfg(windows)]
+    fn kill_pid_quietly(pid: u32) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let _ = Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    #[cfg(windows)]
+    fn run_powershell_with_timeout(
+        mut cmd: Command,
+        timeout: Duration,
+    ) -> Result<(std::process::ExitStatus, String, String)> {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd.spawn()?;
+
+        let word_pid: Arc<Mutex<Option<u32>>> = Arc::new(Mutex::new(None));
+        let word_pid_reader = Arc::clone(&word_pid);
+
+        let stdout_handle = child.stdout.take().map(|stdout| {
+            thread::spawn(move || {
+                let mut collected = String::new();
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(|l| l.ok()) {
+                    if let Some(rest) = line.strip_prefix(WORD_PID_PREFIX) {
+                        if let Ok(pid) = rest.trim().parse::<u32>() {
+                            if let Ok(mut guard) = word_pid_reader.lock() {
+                                *guard = Some(pid);
+                            }
+                            continue;
+                        }
+                    }
+                    if !collected.is_empty() {
+                        collected.push('\n');
+                    }
+                    collected.push_str(&line);
+                }
+                collected
+            })
+        });
+
+        let stderr_handle = child.stderr.take().map(|mut stderr| {
+            thread::spawn(move || {
+                let mut collected = String::new();
+                let _ = stderr.read_to_string(&mut collected);
+                collected
+            })
+        });
+
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if start.elapsed() >= timeout {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Ok(guard) = word_pid.lock() {
+                    if let Some(pid) = *guard {
+                        Self::kill_pid_quietly(pid);
+                    }
+                }
+                return Err(MorphError::PdfError(format!(
+                    "Microsoft Word conversion timed out after {} seconds. Word may be waiting on a hidden dialog, sensitivity label, or protected view prompt.",
+                    timeout.as_secs()
+                )));
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+
+        let stdout = stdout_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        let stderr = stderr_handle
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+
+        Ok((status, stdout, stderr))
+    }
+
+    #[cfg(windows)]
     fn convert_with_msword(input_path: &Path, staging_output: &Path) -> Result<()> {
+        let (_clean_dir, clean_input) = Self::stage_clean_input_copy(input_path)?;
+
         // Paths are passed as environment variables, never spliced into the
         // script: a filename may contain quotes or `$(...)`.
-        let in_path = input_path.to_string_lossy();
+        let in_path = clean_input.to_string_lossy();
         let out_path = staging_output.to_string_lossy();
 
-        // PowerShell COM script to convert DOCX -> PDF with full formatting fidelity
+        // PowerShell COM script to convert DOCX -> PDF with full formatting fidelity.
+        // Opens a clean read-only copy, disables macros/alerts, and reports the spawned
+        // WINWORD.EXE PID so Rust can terminate only that instance if Word hangs.
         const PS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop';
-$word = New-Object -ComObject Word.Application;
-$word.Visible = $false;
-$word.DisplayAlerts = 0;
+$before = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id);
+$word = $null;
+$doc = $null;
 try {
-    $doc = $word.Documents.Open($env:MORPH_DOC_INPUT);
+    $word = New-Object -ComObject Word.Application;
+    $after = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id);
+    $newPids = @($after | Where-Object { $before -notcontains $_ });
+    if ($newPids.Count -gt 0) {
+        [Console]::Out.WriteLine("MORPH_WORD_PID=$($newPids[0])");
+        [Console]::Out.Flush();
+    }
+    $word.Visible = $false;
+    $word.DisplayAlerts = 0;
+    $word.AutomationSecurity = 3;
+    $doc = $word.Documents.Open($env:MORPH_DOC_INPUT, $false, $true, $false);
     if ($null -eq $doc) {
         throw "Could not open document '$env:MORPH_DOC_INPUT'";
     }
     $doc.ExportAsFixedFormat($env:MORPH_DOC_OUTPUT, 17);
     $doc.Close([ref]$false);
+    $doc = $null;
 } finally {
-    $word.Quit();
-    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null;
+    if ($null -ne $doc) {
+        try { $doc.Close([ref]$false); } catch {}
+    }
+    if ($null -ne $word) {
+        try { $word.Quit(0); } catch {}
+        try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null; } catch {}
+    }
 }
 "#;
 
-        #[cfg(windows)]
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
         let mut cmd = Command::new("powershell.exe");
-        #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            PS_SCRIPT,
+        ])
+        .env("MORPH_DOC_INPUT", in_path.trim_start_matches(r"\\?\"))
+        .env("MORPH_DOC_OUTPUT", out_path.trim_start_matches(r"\\?\"));
 
-        let output = cmd
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                PS_SCRIPT,
-            ])
-            .env("MORPH_DOC_INPUT", in_path.trim_start_matches(r"\\?\"))
-            .env("MORPH_DOC_OUTPUT", out_path.trim_start_matches(r"\\?\"))
-            .output()?;
+        let (status, stdout, stderr) = Self::run_powershell_with_timeout(cmd, MSWORD_TIMEOUT)?;
 
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
+        if !status.success() {
+            let detail = if !stderr.trim().is_empty() {
+                stderr.trim()
+            } else {
+                stdout.trim()
+            };
             return Err(MorphError::PdfError(format!(
                 "Microsoft Word conversion failed: {}",
-                err.trim()
+                detail
             )));
         }
 
@@ -259,5 +403,39 @@ mod tests {
 
         assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
         assert!(fs::read_to_string(&staging).unwrap().starts_with("new"));
+    }
+
+    #[test]
+    fn stage_clean_input_copy_strips_zone_identifier() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("downloaded.docx");
+        fs::write(&src, b"docx-payload").unwrap();
+
+        let ads = format!("{}:Zone.Identifier", src.display());
+        fs::write(&ads, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        assert!(Path::new(&ads).exists());
+
+        let (_clean_dir, clean_path) = DocumentEngine::stage_clean_input_copy(&src).unwrap();
+        assert_eq!(fs::read(&clean_path).unwrap(), b"docx-payload");
+        assert_eq!(clean_path.extension().and_then(|e| e.to_str()), Some("docx"));
+
+        let clean_ads = format!("{}:Zone.Identifier", clean_path.display());
+        assert!(!Path::new(&clean_ads).exists());
+    }
+
+    #[test]
+    fn run_powershell_with_timeout_kills_hung_process() {
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 30",
+        ]);
+
+        let err = DocumentEngine::run_powershell_with_timeout(cmd, Duration::from_millis(500))
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("timed out"), "unexpected error: {}", msg);
     }
 }
